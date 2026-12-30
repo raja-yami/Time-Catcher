@@ -6,7 +6,7 @@ import {
   nextTaskOrder,
 } from '../state.js';
 import { createDemoInitialState } from '../demo.js';
-import { getEffectiveReferenceNow } from './time.js';
+import { formatDefaultSlotLabel, getEffectiveReferenceNow } from './time.js';
 import {
   validateSchedule,
   validateSlotInput,
@@ -17,6 +17,7 @@ import {
   computeScheduleDiff,
   editTaskInState,
   fillShortfalls,
+  mergeSessions,
   reserveSingleSessionInState,
 } from './scheduling.js';
 import { findRecoveryOptions, simulateSingleMove } from './recovery.js';
@@ -250,9 +251,10 @@ export function addAvailability(store, slotInput, injectedNow = undefined) {
 
   const before = cloneState(entry.state);
   const nextState = cloneState(entry.state);
+  const trimmedLabel = slotInput.label ? String(slotInput.label).trim() : '';
   const newSlot = createSlot({
     id: nextEntityId(nextState, 'slot'),
-    label: slotInput.label ? String(slotInput.label).trim() : `Slot ${nextState.slots.length + 1}`,
+    label: trimmedLabel || formatDefaultSlotLabel(slotInput.start),
     start: slotInput.start,
     end: slotInput.end,
     status: 'active',
@@ -274,6 +276,172 @@ export function addAvailability(store, slotInput, injectedNow = undefined) {
     state: cloneState(entry.state),
     version: entry.state.version,
     shortfalls: cloneState(check.shortfalls),
+    options: findRecoveryOptions(entry.state, effectiveNow),
+  };
+}
+
+export function editSlot(store, slotId, patch, injectedNow = undefined) {
+  const mode = store.activeMode;
+  const entry = getModeEntry(store, mode);
+  const effectiveNow = getEffectiveReferenceNow(mode, injectedNow);
+
+  const existing = entry.state.slots.find((s) => s.id === slotId);
+  if (!existing) {
+    return { ok: false, code: 'SLOT_NOT_FOUND', message: 'Slot not found.' };
+  }
+
+  const nextStart = patch.start !== undefined ? patch.start : existing.start;
+  const nextEnd = patch.end !== undefined ? patch.end : existing.end;
+  const nextLabelRaw = patch.label !== undefined ? String(patch.label).trim() : existing.label;
+
+  const validation = validateSlotInput(
+    { start: nextStart, end: nextEnd },
+    entry.state.slots,
+    effectiveNow,
+    slotId
+  );
+  if (!validation.valid) {
+    return {
+      ok: false,
+      code: validation.errors[0].code,
+      message: validation.errors[0].message,
+      errors: validation.errors,
+    };
+  }
+
+  const before = cloneState(entry.state);
+  const nextState = cloneState(entry.state);
+  const slot = nextState.slots.find((s) => s.id === slotId);
+  slot.label = nextLabelRaw || formatDefaultSlotLabel(nextStart);
+  slot.start = nextStart;
+  slot.end = nextEnd;
+
+  if (slot.status === 'active') {
+    const windowStart = Math.max(nextStart, effectiveNow);
+    const taskMap = new Map(nextState.tasks.map((t) => [t.id, t]));
+    const updatedSessions = [];
+
+    for (const session of nextState.sessions) {
+      if (session.slotId !== slotId) {
+        updatedSessions.push(session);
+        continue;
+      }
+      if (session.allocationType === 'manual') {
+        const fits = session.start >= windowStart && session.end <= nextEnd;
+        if (fits) {
+          updatedSessions.push(session);
+        } else {
+          slot.reservationId = null;
+          slot.reservedTaskId = null;
+          slot.reservationNeedsReview = true;
+        }
+        continue;
+      }
+      const clippedStart = Math.max(session.start, windowStart);
+      const clippedEnd = Math.min(session.end, nextEnd);
+      if (clippedEnd <= clippedStart) continue;
+      updatedSessions.push({
+        ...session,
+        start: clippedStart,
+        end: clippedEnd,
+        fragments: session.fragments
+          .filter((f) => f.end > clippedStart && f.start < clippedEnd)
+          .map((f) => ({
+            ...f,
+            start: Math.max(f.start, clippedStart),
+            end: Math.min(f.end, clippedEnd),
+          })),
+      });
+    }
+
+    const merged = mergeSessions(updatedSessions);
+    nextState.sessions = merged.filter((session) => {
+      if (session.slotId !== slotId || session.allocationType !== 'automatic') return true;
+      const task = taskMap.get(session.taskId);
+      if (!task) return false;
+      return task.type !== 'flexible' || session.end - session.start >= task.minimumSession;
+    });
+    fillShortfalls(nextState, effectiveNow);
+  }
+
+  nextState.lastDiff = computeScheduleDiff(before, nextState, null);
+  nextState.version = entry.state.version + 1;
+  entry.state = nextState;
+  entry.preview = null;
+  entry.undoBackup = null;
+
+  return {
+    ok: true,
+    slot: cloneState(slot),
+    state: cloneState(entry.state),
+    version: entry.state.version,
+    options: findRecoveryOptions(entry.state, effectiveNow),
+  };
+}
+
+export function deleteSlot(store, slotId, injectedNow = undefined) {
+  const mode = store.activeMode;
+  const entry = getModeEntry(store, mode);
+  const effectiveNow = getEffectiveReferenceNow(mode, injectedNow);
+
+  const exists = entry.state.slots.some((s) => s.id === slotId);
+  if (!exists) {
+    return { ok: false, code: 'SLOT_NOT_FOUND', message: 'Slot not found.' };
+  }
+
+  const before = cloneState(entry.state);
+  const nextState = cloneState(entry.state);
+  nextState.slots = nextState.slots.filter((s) => s.id !== slotId);
+  nextState.sessions = nextState.sessions.filter((s) => s.slotId !== slotId);
+  fillShortfalls(nextState, effectiveNow);
+  nextState.lastDiff = computeScheduleDiff(before, nextState, null);
+  nextState.version = entry.state.version + 1;
+
+  entry.state = nextState;
+  entry.preview = null;
+  entry.undoBackup = null;
+
+  return {
+    ok: true,
+    state: cloneState(entry.state),
+    version: entry.state.version,
+    options: findRecoveryOptions(entry.state, effectiveNow),
+  };
+}
+
+export function deleteTask(store, taskId, injectedNow = undefined) {
+  const mode = store.activeMode;
+  const entry = getModeEntry(store, mode);
+  const effectiveNow = getEffectiveReferenceNow(mode, injectedNow);
+
+  const exists = entry.state.tasks.some((t) => t.id === taskId);
+  if (!exists) {
+    return { ok: false, code: 'TASK_NOT_FOUND', message: 'Task not found.' };
+  }
+
+  const before = cloneState(entry.state);
+  const nextState = cloneState(entry.state);
+  nextState.tasks = nextState.tasks.filter((t) => t.id !== taskId);
+  nextState.sessions = nextState.sessions.filter((s) => s.taskId !== taskId);
+  for (const slot of nextState.slots) {
+    if (slot.reservedTaskId === taskId) {
+      slot.reservationId = null;
+      slot.reservedTaskId = null;
+      slot.reservationNeedsReview = false;
+    }
+  }
+  fillShortfalls(nextState, effectiveNow);
+  nextState.lastDiff = computeScheduleDiff(before, nextState, null);
+  nextState.version = entry.state.version + 1;
+
+  entry.state = nextState;
+  entry.preview = null;
+  entry.undoBackup = null;
+
+  return {
+    ok: true,
+    state: cloneState(entry.state),
+    version: entry.state.version,
     options: findRecoveryOptions(entry.state, effectiveNow),
   };
 }

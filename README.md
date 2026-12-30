@@ -66,16 +66,17 @@ Steps:
 ## Known Limits and Non-Goals
 
 - Out of scope for this version: global multi-step optimization, `.ics` import or export, external calendar sync, accounts, and backend storage.
-- Personal schedule data is held in browser memory for the current session (no server or persistent cloud sync).
+- **My schedule** persists locally in `localStorage` (`time-catcher:personal:v1`, `schemaVersion: 1`) on the current browser and device. If browser storage is blocked or full, the app falls back to in-memory session state and warns you directly in the UI.
+- **Demo** mode is never persisted; opening the app in a private window or with an empty personal schedule loads **Try an example**. Returning users with saved personal tasks or slots open directly in **My schedule**.
 - Effectiveness evidence is based on deterministic simulation and automated/browser tests. The optional three-student comparative user study (`D11`) was skipped because participants were unavailable during this build window.
 
 ## Project Structure
 
 - `index.html`, `css/styles.css` - Semantic single-page shell and responsive light/dark editorial ledger styles
-- `js/state.js`, `js/demo.js` - Isolated mode state models and fixed initial demo data
-- `js/engine/` - Pure scheduling modules (`time.js`, `validation.js`, `scheduling.js`, `recovery.js`, `transactions.js`)
+- `js/state.js`, `js/demo.js`, `js/storage.js` - Isolated mode state models, fixed initial demo data, and versioned `localStorage` persistence for **My schedule**
+- `js/engine/` - Pure scheduling modules (`time.js`, `validation.js`, `scheduling.js`, `recovery.js`, `transactions.js`) including `editSlot`, `deleteSlot`, and `deleteTask`
 - `js/ui/` - DOM rendering (`schedule.js`), dialog validation (`forms.js`), and English message catalog (`messages.en.js`)
-- `tests/` - Shared test harness for both Node (`npm test`) and browser (`tests/runner.html`)
+- `tests/` - Shared test harness for both Node (`npm test`, 50 tests) and browser (`tests/runner.html`, 49 tests)
 - `evidence/` - Saved test runner output (`evidence/test-results/`) and verified screenshots (`evidence/screenshots/`)
 
 ## Credits and Disclosure

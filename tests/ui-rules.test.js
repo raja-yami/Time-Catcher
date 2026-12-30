@@ -1,7 +1,7 @@
 import { describe, test, assert } from './test-harness.js';
 import { cloneState, createModeState, createSession, createSlot, createTask } from '../js/state.js';
 import { createDemoInitialState, DEMO_IDS } from '../js/demo.js';
-import { DEMO_REFERENCE_NOW, wibToEpochMin } from '../js/engine/time.js';
+import { DEMO_REFERENCE_NOW, formatDefaultSlotLabel, wibToEpochMin } from '../js/engine/time.js';
 import { validateSchedule } from '../js/engine/validation.js';
 import { cancelSlotInState, fillShortfalls } from '../js/engine/scheduling.js';
 import { findRecoveryOptions } from '../js/engine/recovery.js';
@@ -9,12 +9,23 @@ import {
   addAvailability,
   addTask,
   cancelSlot,
+  deleteSlot,
+  deleteTask,
+  editSlot,
   editTask,
+  isUndoAvailable,
   reserveSingleSession,
   resetDemo,
   restoreSlot,
   switchMode,
 } from '../js/engine/transactions.js';
+import {
+  hasPersonalData,
+  loadPersonalState,
+  PERSONAL_STORAGE_KEY,
+  savePersonalState,
+} from '../js/storage.js';
+import { formatSlotHeading } from '../js/ui/schedule.js';
 import {
   explainTaskShortfall,
   formatSingleSessionMessage,
@@ -266,5 +277,103 @@ describe('D08–D09 · Blocked destination D and minimum-session / tie-breaker c
     assert.equal(state15.sessions.length, 1);
     assert.equal(state15.sessions[0].taskId, 't1');
     assert.equal(state15.sessions[0].end, start10 + 15);
+  });
+});
+
+describe('Daily-use upgrades · Storage, slot/task CRUD, and smart labels', () => {
+  test('persists personal state with schemaVersion 1 across rising revision numbers and handles corrupt or blocked storage', () => {
+    const bucket = new Map();
+    const memoryStorage = {
+      getItem: (key) => (bucket.has(key) ? bucket.get(key) : null),
+      setItem: (key, val) => bucket.set(key, val),
+    };
+
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 9, 0);
+    addTask(store, { name: 'Lab Report', due: now + 300, remainingMinutes: 45, type: 'flexible', minimumSession: 15, priority: 'high' }, now);
+    assert.ok(store.modes.personal.state.version > 1);
+
+    const saved = savePersonalState(store.modes.personal.state, memoryStorage);
+    assert.equal(saved.ok, true);
+    const loaded = loadPersonalState(memoryStorage);
+    assert.equal(loaded.ok, true);
+    assert.equal(hasPersonalData(loaded.state), true);
+    assert.equal(loaded.state.tasks[0].name, 'Lab Report');
+    assert.equal(loaded.state.version, store.modes.personal.state.version);
+
+    memoryStorage.setItem(PERSONAL_STORAGE_KEY, '{invalid-json');
+    const corrupt = loadPersonalState(memoryStorage);
+    assert.equal(corrupt.ok, false);
+    assert.equal(corrupt.state, null);
+
+    const throwingStorage = {
+      getItem() {
+        throw new Error('blocked');
+      },
+      setItem() {
+        throw new Error('quota');
+      },
+    };
+    assert.equal(loadPersonalState(throwingStorage).available, false);
+    assert.equal(savePersonalState(store.modes.personal.state, throwingStorage).available, false);
+    assert.equal(savePersonalState(store.modes.demo.state, memoryStorage).ok, false);
+  });
+
+  test('formats blank slot label as day period without duplicate Slot prefix', () => {
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const now = wibToEpochMin(2027, 1, 11, 8, 0);
+    const eveningStart = wibToEpochMin(2027, 1, 13, 19, 0);
+    const added = addAvailability(store, { label: '', start: eveningStart, end: eveningStart + 45 }, now);
+    assert.equal(added.ok, true);
+    assert.equal(added.slot.label, 'Wed evening');
+    assert.equal(formatDefaultSlotLabel(wibToEpochMin(2027, 1, 14, 14, 0)), 'Thu afternoon');
+    assert.equal(formatDefaultSlotLabel(wibToEpochMin(2027, 1, 15, 9, 0)), 'Fri morning');
+    assert.equal(formatSlotHeading('A'), 'Slot A');
+    assert.equal(formatSlotHeading('Wed evening'), 'Wed evening');
+  });
+
+  test('editSlot resolves Restore overlap cleanly; deleteSlot and deleteTask clean dependencies and clear Undo', () => {
+    const store = makeDemoStore();
+    cancelSlot(store, DEMO_IDS.SLOT_A, DEMO_REFERENCE_NOW);
+    const conflict = addAvailability(
+      store,
+      { label: 'Wed block', start: wibToEpochMin(2027, 1, 13, 19, 15), end: wibToEpochMin(2027, 1, 13, 19, 45) },
+      DEMO_REFERENCE_NOW
+    );
+    assert.equal(conflict.ok, true);
+    assert.equal(restoreSlot(store, DEMO_IDS.SLOT_A, DEMO_REFERENCE_NOW).code, 'RESTORE_OVERLAP');
+
+    const moved = editSlot(
+      store,
+      DEMO_IDS.SLOT_A,
+      {
+        label: 'A',
+        start: wibToEpochMin(2027, 1, 13, 18, 0),
+        end: wibToEpochMin(2027, 1, 13, 18, 45),
+      },
+      DEMO_REFERENCE_NOW
+    );
+    assert.equal(moved.ok, true);
+    const restored = restoreSlot(store, DEMO_IDS.SLOT_A, DEMO_REFERENCE_NOW);
+    assert.equal(restored.ok, true);
+
+    const personal = makeDemoStore();
+    switchMode(personal, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 8, 0);
+    const t = addTask(personal, { name: 'Quiz', due: now + 300, remainingMinutes: 30, type: 'flexible', minimumSession: 15, priority: 'high' }, now);
+    const s = addAvailability(personal, { label: 'Study', start: now + 60, end: now + 90 }, now);
+    assert.equal(personal.modes.personal.state.sessions.length, 1);
+
+    const delTask = deleteTask(personal, t.task.id, now);
+    assert.equal(delTask.ok, true);
+    assert.equal(delTask.state.tasks.length, 0);
+    assert.equal(delTask.state.sessions.length, 0);
+    assert.equal(isUndoAvailable(personal), false);
+
+    const delSlot = deleteSlot(personal, s.slot.id, now);
+    assert.equal(delSlot.ok, true);
+    assert.equal(delSlot.state.slots.length, 0);
   });
 });

@@ -146,11 +146,21 @@
     <footer class="site-footer">
       <div class="footer-inner">
         <p class="footer-note">
-          Runs locally in your browser with no backend or API key. All times use WIB (UTC+07:00).
+          All times shown in WIB (UTC+07:00), 24-hour clock.
         </p>
-        <a class="footer-link" href="./tests/runner.html">Open browser test runner</a>
       </div>
     </footer>
+
+    <div
+      id="mobile-recovery-bar"
+      class="mobile-recovery-bar"
+      role="region"
+      aria-label="Quick recovery bar"
+      hidden
+    >
+      <span id="mobile-recovery-text" class="mobile-recovery-text"></span>
+      <a id="mobile-recovery-btn" class="btn btn-primary" href="#recovery-heading">View swap</a>
+    </div>
 
     <dialog id="availability-dialog" class="modal-dialog" aria-labelledby="availability-title">
       <form id="availability-form" method="dialog" novalidate>
@@ -160,21 +170,22 @@
             type="button"
             class="btn btn-quiet dialog-close"
             data-close-dialog="availability-dialog"
-            aria-label="Close add availability dialog"
+            aria-label="Close availability dialog"
           >
             Close
           </button>
         </div>
 
-        <p class="dialog-note">
+        <p id="availability-note" class="dialog-note">
           Confirmed free slots immediately help fill shortfalls without shifting existing sessions.
         </p>
 
         <p id="availability-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
+        <input id="avail-edit-id" name="editId" type="hidden" />
 
         <div class="field">
-          <label for="avail-label">Slot label</label>
-          <input id="avail-label" name="label" type="text" placeholder="e.g. Evening Block" />
+          <label for="avail-label">Slot label (optional)</label>
+          <input id="avail-label" name="label" type="text" placeholder="Optional (e.g. Wed evening)" />
         </div>
 
         <div class="field">
@@ -184,11 +195,11 @@
 
         <div class="field-row">
           <div class="field">
-            <label for="avail-start">Start time (24h)</label>
+            <label for="avail-start">Start time (WIB)</label>
             <input id="avail-start" name="startTime" type="time" required />
           </div>
           <div class="field">
-            <label for="avail-end">End time (24h)</label>
+            <label for="avail-end">End time (WIB)</label>
             <input id="avail-end" name="endTime" type="time" required />
           </div>
         </div>
@@ -198,12 +209,24 @@
         <div class="dialog-actions">
           <button
             type="button"
-            class="btn btn-quiet"
-            data-close-dialog="availability-dialog"
+            id="avail-delete-btn"
+            class="btn btn-danger-text dialog-delete"
+            hidden
           >
-            Cancel
+            Delete slot
           </button>
-          <button type="submit" class="btn btn-primary">Add availability</button>
+          <div class="dialog-actions-end">
+            <button
+              type="button"
+              class="btn btn-quiet"
+              data-close-dialog="availability-dialog"
+            >
+              Cancel
+            </button>
+            <button type="submit" id="avail-submit-btn" class="btn btn-primary">
+              Add availability
+            </button>
+          </div>
         </div>
       </form>
     </dialog>
@@ -236,8 +259,19 @@
             <input id="task-due-date" name="dueDate" type="date" required />
           </div>
           <div class="field">
-            <label for="task-due-time">Deadline time (24h)</label>
+            <label for="task-due-time">Deadline time (WIB)</label>
             <input id="task-due-time" name="dueTime" type="time" required />
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="preset-label" id="duration-presets-label">Quick duration (min)</span>
+          <div class="preset-row" role="group" aria-labelledby="duration-presets-label">
+            <button type="button" class="preset-chip" data-duration-preset="15" aria-pressed="false">15</button>
+            <button type="button" class="preset-chip" data-duration-preset="30" aria-pressed="false">30</button>
+            <button type="button" class="preset-chip" data-duration-preset="45" aria-pressed="false">45</button>
+            <button type="button" class="preset-chip" data-duration-preset="60" aria-pressed="false">60</button>
+            <button type="button" class="preset-chip" data-duration-preset="90" aria-pressed="false">90</button>
           </div>
         </div>
 
@@ -288,14 +322,24 @@
         <div class="dialog-actions">
           <button
             type="button"
-            class="btn btn-quiet"
-            data-close-dialog="task-dialog"
+            id="task-delete-btn"
+            class="btn btn-danger-text dialog-delete"
+            hidden
           >
-            Cancel
+            Delete task
           </button>
-          <button type="submit" id="task-submit-btn" class="btn btn-primary">
-            Save task
-          </button>
+          <div class="dialog-actions-end">
+            <button
+              type="button"
+              class="btn btn-quiet"
+              data-close-dialog="task-dialog"
+            >
+              Cancel
+            </button>
+            <button type="submit" id="task-submit-btn" class="btn btn-primary">
+              Save task
+            </button>
+          </div>
         </div>
       </form>
     </dialog>
@@ -318,7 +362,7 @@
         <input id="reserve-task-id" name="taskId" type="hidden" />
         <p id="reserve-guidance" class="dialog-note"></p>
 
-        <div class="field">
+        <div class="field" id="reserve-select-wrap">
           <label for="reserve-slot-select">Choose an active empty slot</label>
           <select id="reserve-slot-select" name="slotId"></select>
         </div>

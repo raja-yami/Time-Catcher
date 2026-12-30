@@ -111,6 +111,40 @@ export function formatWibDayName(epochMinutes) {
   return longWeekdayFormatter.format(toDate(epochMinutes));
 }
 
+const wibDateKeyFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: WIB_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function formatWibDayKey(epochMinutes) {
+  return wibDateKeyFormatter.format(toDate(epochMinutes));
+}
+
+export function formatDefaultSlotLabel(startMinutes) {
+  const date = toDate(startMinutes);
+  const weekday = weekdayFormatter.format(date);
+  const hour = Number(formatWibTime(startMinutes).slice(0, 2));
+  let period = 'evening';
+  if (hour < 12) period = 'morning';
+  else if (hour < 17) period = 'afternoon';
+  return `${weekday} ${period}`;
+}
+
+export function formatWibDayHeading(epochMinutes, { referenceNow = null, isPersonal = false } = {}) {
+  const base = formatWibSlotDate(epochMinutes);
+  if (!isPersonal || referenceNow === null) {
+    return base;
+  }
+  const slotKey = formatWibDayKey(epochMinutes);
+  const todayKey = formatWibDayKey(referenceNow);
+  if (slotKey === todayKey) return `Today · ${base}`;
+  const tomorrowKey = formatWibDayKey(referenceNow + 24 * 60);
+  if (slotKey === tomorrowKey) return `Tomorrow · ${base}`;
+  return base;
+}
+
 export function formatDemoClockBanner(epochMinutes = DEMO_REFERENCE_NOW) {
   return `Demo · ${formatWibShortDate(epochMinutes)} · ${formatWibTimeWithZone(epochMinutes)}`;
 }

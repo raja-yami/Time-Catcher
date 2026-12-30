@@ -59,6 +59,15 @@ function clearError(errorEl) {
   errorEl.hidden = true;
 }
 
+function enrichOverlapMessage(res, state) {
+  if (res.ok || res.code !== 'RESTORE_OVERLAP') return res.message;
+  const conflictId = res.errors?.[0]?.conflictSlotId;
+  if (!conflictId) return res.message;
+  const slot = state.slots.find((s) => s.id === conflictId);
+  if (!slot) return res.message;
+  return `${res.message} (${slot.label}: ${formatWibRange(slot.start, slot.end)})`;
+}
+
 export function bindDialogs(doc, getStateSnapshot, handlers) {
   const openers = new Map();
 
@@ -106,10 +115,25 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
 
   const availForm = doc.getElementById('availability-form');
   const availError = doc.getElementById('availability-error');
+  const availDeleteBtn = doc.getElementById('avail-delete-btn');
+
+  availDeleteBtn.addEventListener('click', () => {
+    const editId = doc.getElementById('avail-edit-id').value.trim();
+    if (!editId) return;
+    const res = handlers.onDeleteSlot(editId);
+    if (!res.ok) {
+      showError(availError, res.message);
+      return;
+    }
+    availForm.reset();
+    closeDialog('availability-dialog');
+  });
+
   availForm.addEventListener('submit', (event) => {
     event.preventDefault();
     clearError(availError);
 
+    const editId = doc.getElementById('avail-edit-id').value.trim();
     const label = doc.getElementById('avail-label').value.trim();
     const dateVal = doc.getElementById('avail-date').value;
     const startVal = doc.getElementById('avail-start').value;
@@ -122,9 +146,12 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
       return;
     }
 
-    const res = handlers.onSubmitAvailability({ label, start, end });
+    const res = editId
+      ? handlers.onSubmitEditSlot(editId, { label, start, end })
+      : handlers.onSubmitAvailability({ label, start, end });
     if (!res.ok) {
-      showError(availError, res.message);
+      const { state } = getStateSnapshot();
+      showError(availError, enrichOverlapMessage(res, state));
       return;
     }
     availForm.reset();
@@ -133,6 +160,24 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
 
   const taskTypeSelect = doc.getElementById('task-type');
   const taskMinWrap = doc.getElementById('task-min-wrap');
+  const taskRemainingInput = doc.getElementById('task-remaining');
+  const presetButtons = [...doc.querySelectorAll('[data-duration-preset]')];
+
+  const syncPresetStates = () => {
+    const current = String(taskRemainingInput.value ?? '').trim();
+    for (const btn of presetButtons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.durationPreset === current));
+    }
+  };
+
+  for (const btn of presetButtons) {
+    btn.addEventListener('click', () => {
+      taskRemainingInput.value = btn.dataset.durationPreset;
+      syncPresetStates();
+    });
+  }
+  taskRemainingInput.addEventListener('input', syncPresetStates);
+
   const syncMinimumVisibility = () => {
     taskMinWrap.hidden = taskTypeSelect.value !== 'flexible';
   };
@@ -140,6 +185,20 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
 
   const taskForm = doc.getElementById('task-form');
   const taskError = doc.getElementById('task-error');
+  const taskDeleteBtn = doc.getElementById('task-delete-btn');
+
+  taskDeleteBtn.addEventListener('click', () => {
+    const editId = doc.getElementById('task-edit-id').value.trim();
+    if (!editId) return;
+    const res = handlers.onDeleteTask(editId);
+    if (!res.ok) {
+      showError(taskError, res.message);
+      return;
+    }
+    taskForm.reset();
+    closeDialog('task-dialog');
+  });
+
   taskForm.addEventListener('submit', (event) => {
     event.preventDefault();
     clearError(taskError);
@@ -148,7 +207,7 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
     const name = doc.getElementById('task-name').value.trim();
     const dueDate = doc.getElementById('task-due-date').value;
     const dueTime = doc.getElementById('task-due-time').value;
-    const remainingRaw = doc.getElementById('task-remaining').value;
+    const remainingRaw = taskRemainingInput.value;
     const type = taskTypeSelect.value;
     const minRaw = doc.getElementById('task-minimum').value;
     const priority = doc.getElementById('task-priority').value;
@@ -223,10 +282,32 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
     openAvailability(openerEl) {
       const { effectiveNow } = getStateSnapshot();
       clearError(availError);
+      doc.getElementById('availability-title').textContent = 'Add availability';
+      doc.getElementById('avail-submit-btn').textContent = 'Add availability';
+      doc.getElementById('availability-note').hidden = false;
+      doc.getElementById('avail-edit-id').value = '';
       doc.getElementById('avail-label').value = '';
       doc.getElementById('avail-date').value = formatWibDateInput(effectiveNow + 24 * 60);
       doc.getElementById('avail-start').value = '13:00';
       doc.getElementById('avail-end').value = '13:30';
+      availDeleteBtn.hidden = true;
+      openDialog('availability-dialog', openerEl);
+      doc.getElementById('avail-label').focus();
+    },
+    openEditSlot(slotId, openerEl) {
+      const { state, mode } = getStateSnapshot();
+      const slot = state.slots.find((s) => s.id === slotId);
+      if (!slot) return;
+      clearError(availError);
+      doc.getElementById('availability-title').textContent = 'Edit slot';
+      doc.getElementById('avail-submit-btn').textContent = 'Save slot';
+      doc.getElementById('availability-note').hidden = true;
+      doc.getElementById('avail-edit-id').value = slot.id;
+      doc.getElementById('avail-label').value = slot.label;
+      doc.getElementById('avail-date').value = formatWibDateInput(slot.start);
+      doc.getElementById('avail-start').value = formatWibTime(slot.start);
+      doc.getElementById('avail-end').value = formatWibTime(slot.end);
+      availDeleteBtn.hidden = mode !== 'personal';
       openDialog('availability-dialog', openerEl);
       doc.getElementById('avail-label').focus();
     },
@@ -238,16 +319,18 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
       doc.getElementById('task-name').value = '';
       doc.getElementById('task-due-date').value = formatWibDateInput(effectiveNow + 24 * 60);
       doc.getElementById('task-due-time').value = '17:00';
-      doc.getElementById('task-remaining').value = '30';
+      taskRemainingInput.value = '30';
       doc.getElementById('task-priority').value = 'medium';
       doc.getElementById('task-type').value = 'flexible';
       doc.getElementById('task-minimum').value = '15';
+      taskDeleteBtn.hidden = true;
       syncMinimumVisibility();
+      syncPresetStates();
       openDialog('task-dialog', openerEl);
       doc.getElementById('task-name').focus();
     },
     openEditTask(taskId, openerEl) {
-      const { state } = getStateSnapshot();
+      const { state, mode } = getStateSnapshot();
       const task = state.tasks.find((t) => t.id === taskId);
       if (!task) return;
       clearError(taskError);
@@ -256,11 +339,13 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
       doc.getElementById('task-name').value = task.name;
       doc.getElementById('task-due-date').value = formatWibDateInput(task.due);
       doc.getElementById('task-due-time').value = formatWibTime(task.due);
-      doc.getElementById('task-remaining').value = String(task.remainingMinutes);
+      taskRemainingInput.value = String(task.remainingMinutes);
       doc.getElementById('task-priority').value = task.priority;
       doc.getElementById('task-type').value = task.type;
       doc.getElementById('task-minimum').value = task.minimumSession ? String(task.minimumSession) : '15';
+      taskDeleteBtn.hidden = mode !== 'personal';
       syncMinimumVisibility();
+      syncPresetStates();
       openDialog('task-dialog', openerEl);
       doc.getElementById('task-name').focus();
     },
@@ -273,6 +358,7 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
       doc.getElementById('reserve-guidance').textContent =
         `${task.name}: ${formatSingleSessionMessage(task.remainingMinutes)}`;
 
+      const selectWrap = doc.getElementById('reserve-select-wrap');
       const select = doc.getElementById('reserve-slot-select');
       select.replaceChildren();
       const eligible = state.slots
@@ -287,26 +373,28 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
 
       const submitBtn = doc.getElementById('reserve-submit-btn');
       if (eligible.length === 0) {
-        const opt = doc.createElement('option');
-        opt.value = '';
-        opt.textContent = 'No eligible slot available';
-        select.appendChild(opt);
+        selectWrap.hidden = true;
         select.disabled = true;
         submitBtn.disabled = true;
-        showError(reserveError, formatSingleSessionMessage(task.remainingMinutes));
+        showError(reserveError, 'No eligible active slot fits this task uninterrupted.');
       } else {
+        selectWrap.hidden = false;
         select.disabled = false;
         submitBtn.disabled = false;
         for (const slot of eligible) {
           const opt = doc.createElement('option');
           opt.value = slot.id;
-          opt.textContent = `Slot ${slot.label} · ${formatWibSlotDate(slot.start)} ${formatWibRange(slot.start, slot.end)} (${slot.end - slot.start} min)`;
+          opt.textContent = `${slot.label} · ${formatWibSlotDate(slot.start)} ${formatWibRange(slot.start, slot.end)} (${slot.end - slot.start} min)`;
           select.appendChild(opt);
         }
       }
 
       openDialog('reserve-dialog', openerEl);
-      select.focus();
+      if (!selectWrap.hidden) {
+        select.focus();
+      } else {
+        doc.querySelector('#reserve-dialog [data-close-dialog="reserve-dialog"]')?.focus();
+      }
     },
   };
 }

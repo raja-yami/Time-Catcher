@@ -77,6 +77,7 @@ Gunakan satu salinan kerja bersama. Dokumen ini memecah kontrak menjadi langkah 
 | E01 | 2026-12-30 08:16 WIB | Antigravity | Lulus | Salinan bersih `README.md` (`npm test` + HTTP 200) + scan em-dash + scan rahasia/PII | `README.md` lengkap (setup, demo, aturan, kasus batas, keterbatasan, kredit); salinan bersih lulus `47/47` test (`0` gagal, `0` skip), `index.html` & `tests/runner.html` HTTP 200; scan em-dash `0` hit, scan rahasia/PII `0` hit. | E03 |
 | E03 | 2026-12-30 08:16 WIB | Antigravity | Lulus | Tinjau `submission/devpost.md` + scan em-dash | Deskripsi Devpost Inggris siap (pengguna, masalah, satu perpindahan aman, hasil `0 → 30 → 0`, bukti teruji, batasan simulasi, pengungkapan pustaka/aset/templat/AI, kategori umum saja); `0` em dash. | E02 |
 | E04 | 2026-12-30 08:16 WIB | Antigravity | Sebagian (naskah siap) | `submission/demo-script.md` dibuat | Naskah video Inggris ±125 detik (< 180s) siap untuk perekaman `submission/demo.mp4` (pembatalan A & 30m kurang di 20s pertama, kedua tenggat, Preview, Apply, Undo, Restore, My schedule). | E02 |
+| E02 | 2026-12-30 11:25 WIB | Antigravity | Lulus | Audit 30 kasus GitHub Pages + polish harian + browser QA (`1280×800`, `768×1024`, `360×812`) + `npm test` | Repo & GitHub Pages publik live tanpa login (`https://raja-yami.github.io/Time-Catcher/`). Perbaikan terverifikasi: `localStorage` (`schemaVersion: 1`) + auto-buka `My schedule` bila ada data, `editSlot`/`deleteSlot`/`deleteTask`, `-15m`/`Done` + grup `Completed`, preset `15/30/45/60/90`, auto-label `"Wed evening"` (tanpa `"Slot Slot 5"`), sticky right column desktop tanpa overlap, `.mobile-recovery-bar` 1 baris `View swap`, fokus round-trip `Cancel ↔ Restore`, hapus footer dev link, `50/50` test Node & `49/49` browser lulus, 0 console error. | E04 |
 
 ## A · Mesin penjadwalan dan tes kontrak · 29 Des–3 Jan · 8 jam
 
@@ -198,7 +199,7 @@ Gunakan data baru tiap skenario. Pada fase A uji logika dan teks bawaan yang ter
 ## E · Paket lomba · 14–16 Jan · 7 jam
 
 - [x] E01 Siapkan README Inggris berisi setup, langkah demo, aturan, kasus batas, keterbatasan dan kredit. Coba instruksi dari salinan bersih. Pastikan tidak ada rahasia atau data pribadi dalam paket.
-- [ ] E02 Setelah persetujuan, publikasikan repositori dan aplikasi statis. Buka kedua tautan tanpa login. Ulangi A24, reset dan formulir utama dari ponsel dan desktop.
+- [x] E02 Setelah persetujuan, publikasikan repositori dan aplikasi statis. Buka kedua tautan tanpa login. Ulangi A24, reset dan formulir utama dari ponsel dan desktop.
 - [x] E03 Tulis deskripsi Inggris untuk Devpost. Jelaskan pengguna, masalah, satu perpindahan aman, contoh hasil, batasan dan penggunaan pustaka, aset, templat serta alat AI. Cocokkan klaim dengan bukti.
 - [ ] E04 Selesaikan T02 untuk video. Rekam dalam bahasa Inggris dengan durasi < 180 detik. Dalam 20 detik pertama tunjukkan pembatalan dan kekurangan 30 menit. Tampilkan kedua tenggat, alasan pemindahan, Apply dan Undo. Catat durasi dan timestamp.
 - [ ] E05 Tutup fase E setelah memeriksa versi akhir README, deskripsi, video dan akses tautan melalui jendela privat. Fokus kategori umum. Jangan mencantumkan kategori sponsor tanpa verifikasi syarat resmi.

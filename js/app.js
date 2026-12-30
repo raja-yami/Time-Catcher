@@ -1,5 +1,10 @@
 import { createAppStore, createModeState } from './state.js';
 import { createDemoInitialState } from './demo.js';
+import {
+  hasPersonalData,
+  loadPersonalState,
+  savePersonalState,
+} from './storage.js';
 import { getEffectiveReferenceNow } from './engine/time.js';
 import { findRecoveryOptions } from './engine/recovery.js';
 import {
@@ -8,6 +13,9 @@ import {
   applyOption,
   cancelSlot,
   clearPreview,
+  deleteSlot,
+  deleteTask,
+  editSlot,
   editTask,
   isUndoAvailable,
   previewOption,
@@ -18,18 +26,35 @@ import {
   undoLastApply,
 } from './engine/transactions.js';
 import { bindDialogs } from './ui/forms.js';
-import { buildCancelFeedback, focusRestoreSlot, renderScheduleFeedback, renderScheduleView } from './ui/schedule.js';
+import {
+  buildCancelFeedback,
+  focusSlotAction,
+  renderScheduleView,
+} from './ui/schedule.js';
 
 export function createTimeCatcherApp(rootDocument = document, options = {}) {
   const clock = typeof options.clock === 'function' ? options.clock : () => new Date();
+  const storage = options.storage;
+  const loaded = loadPersonalState(storage);
+  let storageAvailable = loaded.available;
+
+  const initialPersonal = loaded.state ?? createModeState('personal', { version: 1 });
+  const initialMode = hasPersonalData(initialPersonal) ? 'personal' : 'demo';
+
   const store = createAppStore({
     demoState: createDemoInitialState(1),
-    personalState: createModeState('personal', { version: 1 }),
-    activeMode: 'demo',
+    personalState: initialPersonal,
+    activeMode: initialMode,
   });
 
   let feedback = null;
   let theme = 'light';
+
+  function persistIfPersonal() {
+    if (store.activeMode !== 'personal') return;
+    const saved = savePersonalState(store.modes.personal.state, storage);
+    storageAvailable = saved.available;
+  }
 
   function getNow() {
     return getEffectiveReferenceNow(store.activeMode, clock());
@@ -38,6 +63,16 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
   function applyTheme(nextTheme) {
     theme = nextTheme === 'dark' ? 'dark' : 'light';
     rootDocument.documentElement.dataset.theme = theme;
+  }
+
+  function jumpToRecovery(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    const heading = rootDocument.getElementById('recovery-heading');
+    if (heading) {
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: 'start' });
+    }
   }
 
   function getSnapshot() {
@@ -53,6 +88,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
       undoAvailable: isUndoAvailable(store, mode),
       feedback,
       theme,
+      storageAvailable,
     };
   }
 
@@ -66,6 +102,9 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
     onOpenAvailability(opener) {
       dialogs.openAvailability(opener);
     },
+    onOpenEditSlot(slotId, opener) {
+      dialogs.openEditSlot(slotId, opener);
+    },
     onOpenAddTask(opener) {
       dialogs.openAddTask(opener);
     },
@@ -75,25 +114,33 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
     onOpenReserve(taskId, opener) {
       dialogs.openReserve(taskId, opener);
     },
-    onCancelSlot(slotId, fromKeyboard) {
+    onCancelSlot(slotId, fromKeyboard = false) {
       const res = cancelSlot(store, slotId, getNow());
       if (!res.ok) {
         feedback = { text: res.message, tone: 'risk' };
-        renderScheduleFeedback(rootDocument, feedback);
+        render();
         return;
       }
+      persistIfPersonal();
       feedback = buildCancelFeedback(res.state, slotId);
       render();
-      if (fromKeyboard) focusRestoreSlot(rootDocument, slotId);
+      if (fromKeyboard) focusSlotAction(rootDocument, slotId);
     },
-    onRestoreSlot(slotId) {
+    onRestoreSlot(slotId, fromKeyboard = false) {
       const res = restoreSlot(store, slotId, getNow());
       if (res.ok) {
+        persistIfPersonal();
         feedback = { text: 'Slot restored and shortfalls updated.', tone: 'ok' };
       } else {
-        feedback = { text: res.message, tone: 'risk' };
+        const conflictId = res.errors?.[0]?.conflictSlotId;
+        const conflictSlot = conflictId
+          ? store.modes[store.activeMode].state.slots.find((s) => s.id === conflictId)
+          : null;
+        const suffix = conflictSlot ? ` (${conflictSlot.label})` : '';
+        feedback = { text: `${res.message}${suffix}`, tone: 'risk' };
       }
       render();
+      if (fromKeyboard) focusSlotAction(rootDocument, slotId);
     },
     onPreviewOption(option) {
       const res = previewOption(store, option, getNow());
@@ -115,6 +162,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
     onApplyOption(option) {
       const res = applyOption(store, option, getNow());
       if (res.ok) {
+        persistIfPersonal();
         feedback = {
           text: 'Schedule change applied. You can undo this change once.',
           tone: 'ok',
@@ -127,7 +175,26 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
     onSubmitAvailability(payload) {
       const res = addAvailability(store, payload, getNow());
       if (res.ok) {
+        persistIfPersonal();
         feedback = { text: 'Availability added and shortfalls updated.', tone: 'ok' };
+        render();
+      }
+      return res;
+    },
+    onSubmitEditSlot(slotId, payload) {
+      const res = editSlot(store, slotId, payload, getNow());
+      if (res.ok) {
+        persistIfPersonal();
+        feedback = { text: `Updated slot: ${res.slot.label}.`, tone: 'ok' };
+        render();
+      }
+      return res;
+    },
+    onDeleteSlot(slotId) {
+      const res = deleteSlot(store, slotId, getNow());
+      if (res.ok) {
+        persistIfPersonal();
+        feedback = { text: 'Slot deleted.', tone: 'neutral' };
         render();
       }
       return res;
@@ -135,6 +202,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
     onSubmitAddTask(payload) {
       const res = addTask(store, payload, getNow());
       if (res.ok) {
+        persistIfPersonal();
         feedback = { text: `Added task: ${res.task.name}.`, tone: 'ok' };
         render();
       }
@@ -143,14 +211,53 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
     onSubmitEditTask(taskId, payload) {
       const res = editTask(store, taskId, payload, getNow());
       if (res.ok) {
+        persistIfPersonal();
         feedback = { text: `Updated task: ${payload.name}.`, tone: 'ok' };
         render();
       }
       return res;
     },
+    onDeleteTask(taskId) {
+      const res = deleteTask(store, taskId, getNow());
+      if (res.ok) {
+        persistIfPersonal();
+        feedback = { text: 'Task deleted.', tone: 'neutral' };
+        render();
+      }
+      return res;
+    },
+    onQuickReduceTask(taskId, deltaMinutes) {
+      const task = store.modes[store.activeMode].state.tasks.find((t) => t.id === taskId);
+      if (!task) return;
+      const nextRemaining = Math.max(0, task.remainingMinutes - deltaMinutes);
+      const res = editTask(store, taskId, { remainingMinutes: nextRemaining }, getNow());
+      if (res.ok) {
+        persistIfPersonal();
+        feedback =
+          nextRemaining === 0
+            ? { text: `Marked ${task.name} done.`, tone: 'ok' }
+            : { text: `${task.name}: ${nextRemaining} min remaining.`, tone: 'ok' };
+      } else {
+        feedback = { text: res.message, tone: 'risk' };
+      }
+      render();
+    },
+    onMarkTaskDone(taskId) {
+      const task = store.modes[store.activeMode].state.tasks.find((t) => t.id === taskId);
+      if (!task) return;
+      const res = editTask(store, taskId, { remainingMinutes: 0 }, getNow());
+      if (res.ok) {
+        persistIfPersonal();
+        feedback = { text: `Marked ${task.name} done.`, tone: 'ok' };
+      } else {
+        feedback = { text: res.message, tone: 'risk' };
+      }
+      render();
+    },
     onSubmitReserve(taskId, slotId) {
       const res = reserveSingleSession(store, taskId, slotId, getNow());
       if (res.ok) {
+        persistIfPersonal();
         feedback = { text: 'Manual slot reservation locked.', tone: 'ok' };
         render();
       }
@@ -160,13 +267,8 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
 
   dialogs = bindDialogs(rootDocument, getSnapshot, handlers);
 
-  rootDocument.getElementById('recovery-link').addEventListener('click', (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    const heading = rootDocument.getElementById('recovery-heading');
-    heading.focus({ preventScroll: true });
-    heading.scrollIntoView({ block: 'start' });
-  });
+  rootDocument.getElementById('recovery-link').addEventListener('click', jumpToRecovery);
+  rootDocument.getElementById('mobile-recovery-btn')?.addEventListener('click', jumpToRecovery);
 
   rootDocument.getElementById('btn-mode-demo').addEventListener('click', () => {
     switchMode(store, 'demo');
@@ -196,6 +298,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
   rootDocument.getElementById('btn-undo').addEventListener('click', () => {
     const res = undoLastApply(store, getNow());
     if (res.ok) {
+      persistIfPersonal();
       feedback = {
         text: 'Last applied change undone. Cancelled slots remain cancelled.',
         tone: 'neutral',

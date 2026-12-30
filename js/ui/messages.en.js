@@ -10,7 +10,8 @@ export const MESSAGES = Object.freeze({
   SLOT_ENDED: 'This slot has already ended.',
   NO_TASKS: 'Add a task to get started.',
   ALL_FIT: 'All estimated work fits.',
-  PERSONAL_SCHEDULE_LIFETIME: 'Switching modes keeps your schedule. Reloading or closing this page clears it.',
+  PERSONAL_SCHEDULE_LIFETIME: 'Saved in this browser on this device. Switching modes or resetting the demo never changes My schedule.',
+  PERSONAL_STORAGE_FALLBACK: 'Browser storage is unavailable. Reloading or closing this page clears My schedule.',
   INVALID_TIME_RANGE: 'End time must be later than start time.',
 });
 
@@ -26,6 +27,12 @@ export const ACTION_LABELS = Object.freeze({
   ADD_AVAILABILITY: 'Add availability',
   ADD_TASK: 'Add task',
   EDIT_TASK: 'Edit task',
+  DELETE_TASK: 'Delete task',
+  EDIT_SLOT: 'Edit slot',
+  DELETE_SLOT: 'Delete slot',
+  VIEW_SWAP: 'View swap',
+  MARK_DONE: 'Done',
+  LOG_15M: '-15m',
   RESERVE_SLOT: 'Reserve slot',
   CANCEL: 'Cancel',
 });
