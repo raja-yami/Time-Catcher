@@ -248,15 +248,12 @@ export function renderScheduleView(doc, context, handlers) {
 
   const btnAddTask = doc.getElementById('btn-add-task');
   const btnAddAvailability = doc.getElementById('btn-add-availability');
-  if (options.length > 0) {
+  if (totalShortfall > 0) {
     if (btnAddTask) btnAddTask.className = 'btn btn-secondary';
-    if (btnAddAvailability) btnAddAvailability.className = 'btn btn-secondary';
-  } else if (state.tasks.length === 0 || totalShortfall === 0) {
-    if (btnAddTask) btnAddTask.className = 'btn btn-primary';
     if (btnAddAvailability) btnAddAvailability.className = 'btn btn-secondary';
   } else {
-    if (btnAddTask) btnAddTask.className = 'btn btn-secondary';
-    if (btnAddAvailability) btnAddAvailability.className = 'btn btn-primary';
+    if (btnAddTask) btnAddTask.className = 'btn btn-primary';
+    if (btnAddAvailability) btnAddAvailability.className = 'btn btn-secondary';
   }
 
   const btnReset = doc.getElementById('btn-reset-demo');

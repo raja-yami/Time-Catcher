@@ -538,6 +538,10 @@ input:disabled {
   scroll-margin-top: 3rem;
 }
 
+.slot-row button {
+  scroll-margin-top: 3rem;
+}
+
 .slot-row.is-cancelled {
   background: var(--surface-muted);
 }
@@ -1139,8 +1143,14 @@ input:disabled {
   }
 
   .day-group-heading {
+    position: static;
     margin: 0.5rem 0 0;
     padding: 0.25rem 0.2rem;
+  }
+
+  .slot-row,
+  .slot-row button {
+    scroll-margin-top: 0.75rem;
   }
 
   .mobile-recovery-bar:not([hidden]) {
