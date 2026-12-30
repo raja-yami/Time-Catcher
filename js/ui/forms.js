@@ -71,6 +71,37 @@ function enrichOverlapMessage(res, state) {
 export function bindDialogs(doc, getStateSnapshot, handlers) {
   const openers = new Map();
 
+  const availDeleteBtn = doc.getElementById('avail-delete-btn');
+  const taskDeleteBtn = doc.getElementById('task-delete-btn');
+
+  function resetDeleteArmed(btn, defaultLabel) {
+    if (!btn) return;
+    btn.dataset.armed = 'false';
+    btn.textContent = defaultLabel;
+    btn.classList.remove('is-armed');
+  }
+
+  function resetDialogArmedState(dialogId) {
+    if (dialogId === 'availability-dialog') {
+      resetDeleteArmed(availDeleteBtn, 'Delete slot');
+    } else if (dialogId === 'task-dialog') {
+      resetDeleteArmed(taskDeleteBtn, 'Delete task');
+    }
+  }
+
+  function focusTarget(target, fallbackFocusId) {
+    if (target && target.isConnected !== false && typeof target.focus === 'function') {
+      target.focus();
+      return;
+    }
+    if (fallbackFocusId) {
+      const fallback = doc.getElementById(fallbackFocusId);
+      if (fallback && typeof fallback.focus === 'function') {
+        fallback.focus();
+      }
+    }
+  }
+
   function openDialog(dialogId, openerEl) {
     const dialog = doc.getElementById(dialogId);
     if (!dialog) return;
@@ -82,28 +113,27 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
     }
   }
 
-  function closeDialog(dialogId) {
+  function closeDialog(dialogId, fallbackFocusId = null) {
     const dialog = doc.getElementById(dialogId);
     if (!dialog) return;
+    const opener = openers.get(dialogId) ?? null;
+    openers.delete(dialogId);
+    resetDialogArmedState(dialogId);
     if (typeof dialog.close === 'function' && dialog.open) {
       dialog.close();
     } else {
       dialog.removeAttribute('open');
     }
-    const opener = openers.get(dialogId);
-    if (opener && typeof opener.focus === 'function') {
-      opener.focus();
-    }
-    openers.delete(dialogId);
+    focusTarget(opener, fallbackFocusId);
   }
 
   for (const dialog of doc.querySelectorAll('dialog.modal-dialog')) {
     dialog.addEventListener('close', () => {
+      resetDialogArmedState(dialog.id);
+      if (!openers.has(dialog.id)) return;
       const opener = openers.get(dialog.id);
-      if (opener && typeof opener.focus === 'function') {
-        opener.focus();
-      }
       openers.delete(dialog.id);
+      focusTarget(opener, null);
     });
   }
 
@@ -115,18 +145,25 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
 
   const availForm = doc.getElementById('availability-form');
   const availError = doc.getElementById('availability-error');
-  const availDeleteBtn = doc.getElementById('avail-delete-btn');
 
   availDeleteBtn.addEventListener('click', () => {
     const editId = doc.getElementById('avail-edit-id').value.trim();
     if (!editId) return;
+    if (availDeleteBtn.dataset.armed !== 'true') {
+      availDeleteBtn.dataset.armed = 'true';
+      availDeleteBtn.textContent = 'Confirm delete';
+      availDeleteBtn.classList.add('is-armed');
+      showError(availError, 'Permanent action: select Confirm delete again to remove this slot.');
+      return;
+    }
     const res = handlers.onDeleteSlot(editId);
     if (!res.ok) {
+      resetDeleteArmed(availDeleteBtn, 'Delete slot');
       showError(availError, res.message);
       return;
     }
     availForm.reset();
-    closeDialog('availability-dialog');
+    closeDialog('availability-dialog', 'btn-add-availability');
   });
 
   availForm.addEventListener('submit', (event) => {
@@ -185,18 +222,25 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
 
   const taskForm = doc.getElementById('task-form');
   const taskError = doc.getElementById('task-error');
-  const taskDeleteBtn = doc.getElementById('task-delete-btn');
 
   taskDeleteBtn.addEventListener('click', () => {
     const editId = doc.getElementById('task-edit-id').value.trim();
     if (!editId) return;
+    if (taskDeleteBtn.dataset.armed !== 'true') {
+      taskDeleteBtn.dataset.armed = 'true';
+      taskDeleteBtn.textContent = 'Confirm delete';
+      taskDeleteBtn.classList.add('is-armed');
+      showError(taskError, 'Permanent action: select Confirm delete again to remove this task.');
+      return;
+    }
     const res = handlers.onDeleteTask(editId);
     if (!res.ok) {
+      resetDeleteArmed(taskDeleteBtn, 'Delete task');
       showError(taskError, res.message);
       return;
     }
     taskForm.reset();
-    closeDialog('task-dialog');
+    closeDialog('task-dialog', 'btn-add-task');
   });
 
   taskForm.addEventListener('submit', (event) => {
@@ -291,6 +335,7 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
       doc.getElementById('avail-start').value = '13:00';
       doc.getElementById('avail-end').value = '13:30';
       availDeleteBtn.hidden = true;
+      resetDeleteArmed(availDeleteBtn, 'Delete slot');
       openDialog('availability-dialog', openerEl);
       doc.getElementById('avail-label').focus();
     },
@@ -308,6 +353,7 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
       doc.getElementById('avail-start').value = formatWibTime(slot.start);
       doc.getElementById('avail-end').value = formatWibTime(slot.end);
       availDeleteBtn.hidden = mode !== 'personal';
+      resetDeleteArmed(availDeleteBtn, 'Delete slot');
       openDialog('availability-dialog', openerEl);
       doc.getElementById('avail-label').focus();
     },
@@ -324,6 +370,7 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
       doc.getElementById('task-type').value = 'flexible';
       doc.getElementById('task-minimum').value = '15';
       taskDeleteBtn.hidden = true;
+      resetDeleteArmed(taskDeleteBtn, 'Delete task');
       syncMinimumVisibility();
       syncPresetStates();
       openDialog('task-dialog', openerEl);
@@ -344,6 +391,7 @@ export function bindDialogs(doc, getStateSnapshot, handlers) {
       doc.getElementById('task-type').value = task.type;
       doc.getElementById('task-minimum').value = task.minimumSession ? String(task.minimumSession) : '15';
       taskDeleteBtn.hidden = mode !== 'personal';
+      resetDeleteArmed(taskDeleteBtn, 'Delete task');
       syncMinimumVisibility();
       syncPresetStates();
       openDialog('task-dialog', openerEl);

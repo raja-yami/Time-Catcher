@@ -1,4 +1,5 @@
 export const PERSONAL_STORAGE_KEY = 'time-catcher:personal:v1';
+export const THEME_STORAGE_KEY = 'time-catcher:theme:v1';
 export const STORAGE_SCHEMA_VERSION = 1;
 
 function resolveStorage(explicitStorage) {
@@ -85,4 +86,31 @@ export function savePersonalState(state, explicitStorage = undefined) {
 
 export function hasPersonalData(state) {
   return Boolean(state && (state.tasks.length > 0 || state.slots.length > 0));
+}
+
+export function loadThemePreference(explicitStorage = undefined) {
+  const storage = resolveStorage(explicitStorage);
+  if (!storage) return 'light';
+  try {
+    const raw = storage.getItem(THEME_STORAGE_KEY);
+    return raw === 'dark' ? 'dark' : 'light';
+  } catch (err) {
+    if (err instanceof Error) return 'light';
+    return 'light';
+  }
+}
+
+export function saveThemePreference(theme, explicitStorage = undefined) {
+  const storage = resolveStorage(explicitStorage);
+  if (!storage) return { ok: false, available: false };
+  const normalized = theme === 'dark' ? 'dark' : 'light';
+  try {
+    storage.setItem(THEME_STORAGE_KEY, normalized);
+    return { ok: true, available: true };
+  } catch (err) {
+    if (err instanceof Error) {
+      return { ok: false, available: false, error: err.message };
+    }
+    return { ok: false, available: false };
+  }
 }

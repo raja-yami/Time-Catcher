@@ -76,7 +76,7 @@ Steps:
 - `js/state.js`, `js/demo.js`, `js/storage.js` - Isolated mode state models, fixed initial demo data, and versioned `localStorage` persistence for **My schedule**
 - `js/engine/` - Pure scheduling modules (`time.js`, `validation.js`, `scheduling.js`, `recovery.js`, `transactions.js`) including `editSlot`, `deleteSlot`, and `deleteTask`
 - `js/ui/` - DOM rendering (`schedule.js`), dialog validation (`forms.js`), and English message catalog (`messages.en.js`)
-- `tests/` - Shared test harness for both Node (`npm test`, 50 tests) and browser (`tests/runner.html`, 49 tests)
+- `tests/` - Shared test harness for both Node (`npm test`, 51 tests) and browser (`tests/runner.html`, 50 tests)
 - `evidence/` - Saved test runner output (`evidence/test-results/`) and verified screenshots (`evidence/screenshots/`)
 
 ## Credits and Disclosure

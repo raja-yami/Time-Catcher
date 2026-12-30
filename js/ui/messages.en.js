@@ -32,7 +32,7 @@ export const ACTION_LABELS = Object.freeze({
   DELETE_SLOT: 'Delete slot',
   VIEW_SWAP: 'View swap',
   MARK_DONE: 'Done',
-  LOG_15M: '-15m',
+  LOG_15M: '-15 min',
   RESERVE_SLOT: 'Reserve slot',
   CANCEL: 'Cancel',
 });

@@ -3,7 +3,9 @@ import { createDemoInitialState } from './demo.js';
 import {
   hasPersonalData,
   loadPersonalState,
+  loadThemePreference,
   savePersonalState,
+  saveThemePreference,
 } from './storage.js';
 import { getEffectiveReferenceNow } from './engine/time.js';
 import { findRecoveryOptions } from './engine/recovery.js';
@@ -48,7 +50,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
   });
 
   let feedback = null;
-  let theme = 'light';
+  let theme = loadThemePreference(storage);
 
   function persistIfPersonal() {
     if (store.activeMode !== 'personal') return;
@@ -153,6 +155,25 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
         feedback = { text: res.message, tone: 'risk' };
       }
       render();
+      if (res.ok && option?.fromSlotId) {
+        const selectorId =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(option.fromSlotId)
+            : option.fromSlotId;
+        const sourceEl = rootDocument.querySelector(`#slots-list [data-slot-id="${selectorId}"]`);
+        if (
+          sourceEl &&
+          typeof sourceEl.getBoundingClientRect === 'function' &&
+          typeof sourceEl.scrollIntoView === 'function'
+        ) {
+          const rect = sourceEl.getBoundingClientRect();
+          const viewHeight = rootDocument.defaultView?.innerHeight ?? 0;
+          if (viewHeight > 0 && (rect.top < 0 || rect.bottom > viewHeight)) {
+            const reduced = rootDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+            sourceEl.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+          }
+        }
+      }
     },
     onClearPreview() {
       clearPreview(store);
@@ -284,6 +305,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
 
   rootDocument.getElementById('btn-theme-toggle').addEventListener('click', () => {
     applyTheme(theme === 'light' ? 'dark' : 'light');
+    saveThemePreference(theme, storage);
     render();
   });
 
@@ -315,7 +337,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
     render();
   });
 
-  applyTheme('light');
+  applyTheme(theme);
   render();
 
   return { store, render, getSnapshot };

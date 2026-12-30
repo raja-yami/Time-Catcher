@@ -22,8 +22,11 @@ import {
 import {
   hasPersonalData,
   loadPersonalState,
+  loadThemePreference,
   PERSONAL_STORAGE_KEY,
   savePersonalState,
+  saveThemePreference,
+  THEME_STORAGE_KEY,
 } from '../js/storage.js';
 import { formatSlotHeading } from '../js/ui/schedule.js';
 import {
@@ -375,5 +378,35 @@ describe('Daily-use upgrades · Storage, slot/task CRUD, and smart labels', () =
     const delSlot = deleteSlot(personal, s.slot.id, now);
     assert.equal(delSlot.ok, true);
     assert.equal(delSlot.state.slots.length, 0);
+  });
+
+  test('persists theme preference across reloads with light fallback on invalid or blocked storage', () => {
+    const bucket = new Map();
+    const memoryStorage = {
+      getItem: (key) => (bucket.has(key) ? bucket.get(key) : null),
+      setItem: (key, val) => bucket.set(key, val),
+    };
+
+    assert.equal(loadThemePreference(memoryStorage), 'light');
+    assert.equal(saveThemePreference('dark', memoryStorage).ok, true);
+    assert.equal(loadThemePreference(memoryStorage), 'dark');
+    assert.equal(saveThemePreference('light', memoryStorage).ok, true);
+    assert.equal(loadThemePreference(memoryStorage), 'light');
+
+    memoryStorage.setItem(THEME_STORAGE_KEY, 'sepia');
+    assert.equal(loadThemePreference(memoryStorage), 'light');
+
+    const throwingStorage = {
+      getItem() {
+        throw new Error('blocked');
+      },
+      setItem() {
+        throw new Error('blocked');
+      },
+    };
+    assert.equal(loadThemePreference(throwingStorage), 'light');
+    assert.equal(saveThemePreference('dark', throwingStorage).available, false);
+    assert.equal(loadThemePreference(null), 'light');
+    assert.equal(saveThemePreference('dark', null).ok, false);
   });
 });

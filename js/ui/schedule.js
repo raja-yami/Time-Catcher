@@ -109,13 +109,19 @@ function renderSessionLine(doc, state, session, options = {}) {
   if (change && !isLeaving) {
     if (change.type === 'Extended') {
       tags.appendChild(
-        makeChip(doc, formatExtendedLabel(change.deltaMinutes), 'chip-extended')
+        makeChip(
+          doc,
+          formatExtendedLabel(change.deltaMinutes),
+          isProjected ? 'chip-preview' : 'chip-extended'
+        )
       );
     } else if (change.type === 'Moved') {
       const fromText = sourceLabel ? `${DIFF_LABELS.MOVED} from ${sourceLabel}` : DIFF_LABELS.MOVED;
       tags.appendChild(makeChip(doc, fromText, 'chip-moved'));
     } else if (change.type === 'Added') {
-      tags.appendChild(makeChip(doc, DIFF_LABELS.ADDED, 'chip-added'));
+      tags.appendChild(
+        makeChip(doc, DIFF_LABELS.ADDED, isProjected ? 'chip-preview' : 'chip-added')
+      );
     }
   }
 
@@ -215,6 +221,19 @@ export function renderScheduleView(doc, context, handlers) {
   const btnUndo = doc.getElementById('btn-undo');
   btnUndo.disabled = !undoAvailable;
 
+  const btnAddTask = doc.getElementById('btn-add-task');
+  if (btnAddTask) {
+    btnAddTask.className = state.tasks.length === 0 ? 'btn btn-primary' : 'btn btn-secondary';
+  }
+
+  const btnAddAvailability = doc.getElementById('btn-add-availability');
+  if (btnAddAvailability) {
+    btnAddAvailability.className =
+      state.tasks.length > 0 && totalShortfall > 0 && options.length === 0
+        ? 'btn btn-primary'
+        : 'btn btn-secondary';
+  }
+
   const btnReset = doc.getElementById('btn-reset-demo');
   btnReset.hidden = mode !== 'demo';
 
@@ -254,7 +273,9 @@ export function renderScheduleView(doc, context, handlers) {
       const topTask = atRiskTasks[0];
       const topShort = topTask ? validation.shortfalls[topTask.id] : totalShortfall;
       const moveLabel = options.length === 1 ? '1 swap' : `${options.length} swaps`;
-      mobileText.textContent = `${topTask ? topTask.name : 'Schedule'}: ${topShort}m short · ${moveLabel}`;
+      mobileText.textContent = `${topTask ? topTask.name : 'Schedule'}: ${topShort} min short · ${moveLabel}`;
+    } else {
+      mobileText.textContent = '';
     }
   }
 
@@ -322,11 +343,19 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
     } else if (slot.reservationId !== null) {
       headingLine.appendChild(makeChip(doc, 'Locked', 'chip-neutral'));
     }
+    const donorSession = preview
+      ? state.sessions.find((s) => s.id === preview.donorSessionId)
+      : null;
+    const donorPreviewName = donorSession ? getTaskName(state, donorSession.taskId) : 'Session';
     if (isSource) {
-      headingLine.appendChild(makeChip(doc, `${DIFF_LABELS.IF_APPLIED}: donor moved`, 'chip-preview'));
+      headingLine.appendChild(
+        makeChip(doc, `Preview: ${donorPreviewName} moves out`, 'chip-preview')
+      );
     }
     if (isTarget) {
-      headingLine.appendChild(makeChip(doc, `${DIFF_LABELS.IF_APPLIED}: destination`, 'chip-preview'));
+      headingLine.appendChild(
+        makeChip(doc, `Preview: ${donorPreviewName} moves here`, 'chip-preview')
+      );
     }
 
     identity.appendChild(headingLine);
@@ -335,14 +364,14 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
         doc,
         'span',
         'slot-when',
-        `${formatWibSlotDate(slot.start)} · ${formatWibRange(slot.start, slot.end)} (${slot.end - slot.start} min)`
+        `${formatWibRange(slot.start, slot.end)} (${slot.end - slot.start} min)`
       )
     );
     top.appendChild(identity);
 
     const rowActions = el(doc, 'div', 'slot-actions');
 
-    const editBtn = el(doc, 'button', 'btn btn-quiet', ACTION_LABELS.EDIT_SLOT);
+    const editBtn = el(doc, 'button', 'btn btn-text-quiet', ACTION_LABELS.EDIT_SLOT);
     editBtn.type = 'button';
     editBtn.setAttribute('aria-label', `${ACTION_LABELS.EDIT_SLOT} ${slotHeading}`);
     editBtn.addEventListener('click', (e) => handlers.onOpenEditSlot(slot.id, e.currentTarget));
@@ -407,19 +436,43 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
         );
       }
 
+      const projectedInSlot =
+        preview && (isSource || isTarget)
+          ? preview.projectedState.sessions
+              .filter((s) => s.slotId === slot.id)
+              .sort((a, b) => a.start - b.start)
+          : [];
+
       const slotGaps = activeGaps.filter((g) => g.slotId === slot.id);
       for (const gap of slotGaps) {
-        const freeLine = el(doc, 'div', 'session-line is-free');
-        freeLine.style.setProperty('--dur', String(gap.end - gap.start));
-        freeLine.appendChild(
-          el(
-            doc,
-            'span',
-            'session-time',
-            `Free · ${formatWibRange(gap.start, gap.end)} (${gap.end - gap.start} min)`
-          )
-        );
-        sessionsWrap.appendChild(freeLine);
+        const segments =
+          preview && isTarget
+            ? projectedInSlot.reduce(
+                (acc, ps) =>
+                  acc.flatMap((seg) => {
+                    if (ps.end <= seg.start || ps.start >= seg.end) return [seg];
+                    const parts = [];
+                    if (ps.start > seg.start) parts.push({ start: seg.start, end: ps.start });
+                    if (ps.end < seg.end) parts.push({ start: ps.end, end: seg.end });
+                    return parts;
+                  }),
+                [{ start: gap.start, end: gap.end }]
+              )
+            : [{ start: gap.start, end: gap.end }];
+
+        for (const seg of segments) {
+          const freeLine = el(doc, 'div', 'session-line is-free');
+          freeLine.style.setProperty('--dur', String(seg.end - seg.start));
+          freeLine.appendChild(
+            el(
+              doc,
+              'span',
+              'session-time',
+              `Free · ${formatWibRange(seg.start, seg.end)} (${seg.end - seg.start} min)`
+            )
+          );
+          sessionsWrap.appendChild(freeLine);
+        }
       }
 
       if (slotSessions.length === 0 && slotGaps.length === 0) {
@@ -429,9 +482,6 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
       }
 
       if (preview && (isSource || isTarget)) {
-        const projectedInSlot = preview.projectedState.sessions
-          .filter((s) => s.slotId === slot.id)
-          .sort((a, b) => a.start - b.start);
         for (const pSession of projectedInSlot) {
           sessionsWrap.appendChild(
             renderSessionLine(doc, state, pSession, {
@@ -525,7 +575,7 @@ function renderRecovery(doc, state, preview, options, totalShortfall, handlers) 
     addFact('Recovered for ' + targetName, `${option.recoveredMinutes} min`);
     addFact(
       `${donorName} deadline`,
-      `${formatWibSlotDate(option.donorDue)}, ${formatWibTime(option.donorDue)} WIB`
+      `${formatWibSlotDate(option.donorDue)}, ${formatWibTime(option.donorDue)}\u00A0WIB`
     );
     addFact(
       `${DIFF_LABELS.IF_APPLIED} (${targetName})`,
@@ -581,7 +631,7 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
       doc,
       'p',
       'task-meta',
-      `${typeLabel} · ${formatPriorityLabel(task.priority)} · Due ${formatWibSlotDate(task.due)}, ${formatWibTime(task.due)} WIB`
+      `${typeLabel} · ${formatPriorityLabel(task.priority)} · Due ${formatWibSlotDate(task.due)}, ${formatWibTime(task.due)}\u00A0WIB`
     )
   );
   top.appendChild(info);
@@ -630,6 +680,7 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
   if (mode === 'personal' && task.remainingMinutes > 0) {
     const minusBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.LOG_15M);
     minusBtn.type = 'button';
+    minusBtn.title = 'Log 15 minutes completed';
     minusBtn.setAttribute('aria-label', `Log 15 minutes completed for ${task.name}`);
     minusBtn.addEventListener('click', () => handlers.onQuickReduceTask(task.id, 15));
     actions.appendChild(minusBtn);

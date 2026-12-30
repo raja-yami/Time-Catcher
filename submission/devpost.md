@@ -30,10 +30,10 @@ Time Catcher separates a pure, deterministic ES-module scheduling engine (`js/en
 
 ## Verification Evidence
 
-- **Automated tests (Node.js `node:test`):** 50 passed, 0 failed, 0 skipped (`evidence/test-results/phase-bcd-results.txt`), including unconditional `TZ=UTC` and `TZ=Asia/Jakarta` timezone verification on `2027-01-30T12:00:00Z`.
-- **Browser ESM test runner (`tests/runner.html`):** 49 passed, 0 failed, 0 console errors.
+- **Automated tests (Node.js `node:test`):** 51 passed, 0 failed, 0 skipped (`evidence/test-results/phase-bcd-results.txt`), including unconditional `TZ=UTC` and `TZ=Asia/Jakarta` timezone verification on `2027-01-30T12:00:00Z`.
+- **Browser ESM test runner (`tests/runner.html`):** 50 passed, 0 failed, 0 console errors.
 - **VerdictGate `v0.3.5` full check:** `PASS` (`mode: "full"`, `0` blockers, `0` warnings, `0` findings, `1/1` gate passed, `evidenceFresh: true`). Note: `lint` and `typecheck` are not configured for this plain static JS project and are reported as `notEvaluated`.
-- **Browser walkthrough and responsive verification:** Tested at `1280x800` (Light and Dark themes) and `375x812` mobile (`0` horizontal overflow, `44px` minimum tap target height, `0` console errors). Screenshots stored in `evidence/screenshots/`.
+- **Browser walkthrough and responsive verification:** Tested at `1280x800` (Light and Dark themes), `680x900` tablet, and `360x800` mobile (`0` horizontal overflow, `44px` minimum tap target height, `0` console errors). Screenshots stored in `evidence/screenshots/`.
 
 ## Honest Limits
 
