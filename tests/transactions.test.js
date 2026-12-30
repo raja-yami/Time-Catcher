@@ -11,7 +11,11 @@ import {
   restoreSlot,
   addAvailability,
   addTask,
+  editSlot,
   editTask,
+  inspectEditSlotImpact,
+  inspectEditTaskImpact,
+  reserveSingleSession,
   switchMode,
   resetDemo,
   isUndoAvailable,
@@ -247,5 +251,107 @@ describe('A23 · Mode switch clears preview and resetDemo isolates personal data
     assert.equal(store.modes.demo.preview, null);
     assert.equal(store.modes.demo.state.slots.find((s) => s.id === DEMO_IDS.SLOT_A).status, 'active');
     assert.equal(store.modes.demo.state.sessions.length, 3);
+  });
+});
+
+describe('Q4, Q6 · Edit slot reservations, double cancel, and multi-task cancel diff', () => {
+  test('Q4a: renaming overnight slot 23:00–00:00 keeps exact duration and both epochs', () => {
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 8, 0);
+    const start = wibToEpochMin(2027, 1, 12, 23, 0);
+    const end = wibToEpochMin(2027, 1, 13, 0, 0);
+    const added = addAvailability(store, { label: 'Late', start, end }, now);
+    assert.equal(added.ok, true);
+
+    const renamed = editSlot(store, added.slot.id, { label: 'Overnight Study', start, end }, now);
+    assert.equal(renamed.ok, true);
+    assert.equal(renamed.slot.start, start);
+    assert.equal(renamed.slot.end, end);
+    assert.equal(renamed.slot.end - renamed.slot.start, 60);
+  });
+
+  test('Q4b: trimming reserved 60m slot to 45m reports confirmation impact and releases lock cleanly', () => {
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 8, 0);
+    const start = wibToEpochMin(2027, 1, 12, 10, 0);
+    const end = wibToEpochMin(2027, 1, 12, 11, 0);
+    const task = addTask(
+      store,
+      { name: 'Exam', due: wibToEpochMin(2027, 1, 12, 18, 0), remainingMinutes: 60, type: 'single', priority: 'high' },
+      now
+    );
+    const slot = addAvailability(store, { label: 'Block', start, end }, now);
+    reserveSingleSession(store, task.task.id, slot.slot.id, now);
+
+    const impact = inspectEditSlotImpact(store, slot.slot.id, { start, end: start + 45 }, now);
+    assert.equal(impact.ok, true);
+    assert.equal(impact.requiresConfirmation, true);
+    assert.equal(impact.releasedReservation.minutes, 60);
+    assert.equal(impact.releasedReservation.taskName, 'Exam');
+
+    // Confirming with stale key fails without mutation
+    const stale = editSlot(store, slot.slot.id, { start, end: start + 45 }, now, { confirmationKey: 'stale-key' });
+    assert.equal(stale.ok, false);
+    assert.equal(stale.code, 'STALE_CONFIRMATION');
+    assert.equal(store.modes.personal.state.slots.find((s) => s.id === slot.slot.id).reservationId !== null, true);
+
+    // Confirming with valid key releases lock and keeps task at 60m
+    const applied = editSlot(store, slot.slot.id, { start, end: start + 45 }, now, { confirmationKey: impact.confirmationKey });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.releasedReservation.taskName, 'Exam');
+    assert.equal(applied.state.slots.find((s) => s.id === slot.slot.id).reservationId, null);
+    assert.equal(applied.state.tasks.find((t) => t.id === task.task.id).remainingMinutes, 60);
+    assert.equal(validateSchedule(applied.state, now).shortfalls[task.task.id], 60);
+  });
+
+  test('Q6a: cancelling 45m slot containing X (30m) and Y (15m) aggregates lost/recovered per task', () => {
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 8, 0);
+    const start = wibToEpochMin(2027, 1, 12, 10, 0);
+    const tx = addTask(store, { name: 'Task X', due: start + 120, remainingMinutes: 30, type: 'flexible', minimumSession: 15, priority: 'high' }, now);
+    const ty = addTask(store, { name: 'Task Y', due: start + 120, remainingMinutes: 15, type: 'flexible', minimumSession: 15, priority: 'medium' }, now);
+    const slot = addAvailability(store, { label: 'Shared', start, end: start + 45 }, now);
+
+    const cancelled = cancelSlot(store, slot.slot.id, now);
+    assert.equal(cancelled.ok, true);
+    assert.equal(cancelled.diff.byTask[tx.task.id].lostMinutes, 30);
+    assert.equal(cancelled.diff.byTask[tx.task.id].recoveredMinutes, 0);
+    assert.equal(cancelled.diff.byTask[tx.task.id].shortfallMinutes, 30);
+    assert.equal(cancelled.diff.byTask[ty.task.id].lostMinutes, 15);
+    assert.equal(cancelled.diff.byTask[ty.task.id].recoveredMinutes, 0);
+    assert.equal(cancelled.diff.byTask[ty.task.id].shortfallMinutes, 15);
+  });
+
+  test('Q6b: double cancelSlot returns ALREADY_CANCELLED without bumping version or clearing preview/undo', () => {
+    const { store, cancelResult } = makeCancelledDemoStore();
+    const opt = cancelResult.options[0];
+    previewOption(store, opt, DEMO_REFERENCE_NOW);
+    const versionAfterPreview = store.modes.demo.state.version;
+
+    const dup1 = cancelSlot(store, DEMO_IDS.SLOT_A, DEMO_REFERENCE_NOW);
+    assert.equal(dup1.ok, false);
+    assert.equal(dup1.code, 'ALREADY_CANCELLED');
+    assert.equal(store.modes.demo.state.version, versionAfterPreview);
+    assert.ok(store.modes.demo.preview);
+
+    applyOption(store, opt, DEMO_REFERENCE_NOW);
+    const versionAfterApply = store.modes.demo.state.version;
+    const dup2 = cancelSlot(store, DEMO_IDS.SLOT_A, DEMO_REFERENCE_NOW);
+    assert.equal(dup2.ok, false);
+    assert.equal(dup2.code, 'ALREADY_CANCELLED');
+    assert.equal(store.modes.demo.state.version, versionAfterApply);
+    assert.equal(isUndoAvailable(store), true);
+  });
+
+  test('Q1 impact inspection distinguishes Single->Flexible and Flexible->Single', () => {
+    const store = makeDemoStore();
+    const impact = inspectEditTaskImpact(store, DEMO_IDS.REPORT_TASK, { type: 'single' }, DEMO_REFERENCE_NOW);
+    assert.equal(impact.ok, true);
+    assert.equal(impact.requiresConfirmation, true);
+    assert.equal(impact.kind, 'flexible-to-single');
+    assert.equal(impact.releasedAutoSessions.totalMinutes, 60);
   });
 });

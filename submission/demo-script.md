@@ -39,7 +39,7 @@ Recording setup:
 **Action:** Switch to **My schedule**, show the empty state (`Add a task to get started.`), add a 45-minute **Single session** task (`Practice Exam`), show `Reserve one uninterrupted 45-minute slot.`, then briefly show **Dark theme** toggle.
 
 **Voiceover:**
-> "My schedule uses your live device clock separately from the demo, so resetting the demo never touches your own tasks. Uninterruptible single-session tasks are never split; if a reserved slot is cancelled, Time Catcher asks you to reserve one uninterrupted block instead of moving it automatically. It runs completely in the browser with no backend or API key, backed by 47 automated Node tests and 46 browser tests."
+> "My schedule uses your live device clock separately from the demo, so resetting the demo never touches your own tasks. You can log progress with Log 15m, reopen completed tasks, and track free capacity before the next deadline. Uninterruptible single-session tasks are never split; if a reserved slot is cancelled or passes its start time, Time Catcher flags it for review instead of moving it automatically. It runs completely in the browser with no backend or API key, backed by 68 automated Node tests and 67 browser tests."
 
 ---
 

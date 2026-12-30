@@ -28,7 +28,7 @@ import {
   saveThemePreference,
   THEME_STORAGE_KEY,
 } from '../js/storage.js';
-import { formatSlotHeading } from '../js/ui/schedule.js';
+import { formatSlotHeading, buildCancelFeedback } from '../js/ui/schedule.js';
 import {
   explainTaskShortfall,
   formatSingleSessionMessage,
@@ -408,5 +408,176 @@ describe('Daily-use upgrades · Storage, slot/task CRUD, and smart labels', () =
     assert.equal(saveThemePreference('dark', throwingStorage).available, false);
     assert.equal(loadThemePreference(null), 'light');
     assert.equal(saveThemePreference('dark', null).ok, false);
+  });
+});
+
+describe('Q3, Q5, Q6 · Storage corruption, conflict detection, strict dates, min-session guard, feedback', () => {
+  test('Q3a: rejects corrupt/incomplete v1 payloads without modifying raw storage', () => {
+    const validStore = makeDemoStore();
+    switchMode(validStore, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 9, 0);
+    addTask(validStore, { name: 'Report', due: now + 300, remainingMinutes: 30, type: 'flexible', minimumSession: 15, priority: 'high' }, now);
+    const validState = validStore.modes.personal.state;
+
+    const badPayloads = [
+      '',
+      '{not-json',
+      JSON.stringify({ schemaVersion: 2, state: validState }),
+      JSON.stringify({ schemaVersion: 1, state: { ...validState, nextId: undefined } }),
+      JSON.stringify({ schemaVersion: 1, state: { ...validState, nextOrder: undefined } }),
+      JSON.stringify({ schemaVersion: 1, state: { ...validState, tasks: [null] } }),
+      JSON.stringify({ schemaVersion: 1, state: { ...validState, tasks: [validState.tasks[0], validState.tasks[0]] } }),
+      JSON.stringify({
+        schemaVersion: 1,
+        state: {
+          ...validState,
+          sessions: [{ id: 'session-999', taskId: 'missing', slotId: 'missing', start: now, end: now + 15, allocationType: 'automatic', reservationId: null, allocationStatus: 'scheduled', fragments: [{ start: now, end: now + 15, origin: 'initial' }] }],
+          nextId: 1000,
+        },
+      }),
+    ];
+
+    for (const raw of badPayloads) {
+      let writeCount = 0;
+      const mock = {
+        data: raw,
+        getItem: (k) => (k === PERSONAL_STORAGE_KEY ? mock.data : null),
+        setItem: () => { writeCount += 1; },
+      };
+      const res = loadPersonalState(mock, now);
+      assert.equal(res.ok, false);
+      assert.equal(res.status, 'corrupt');
+      assert.equal(writeCount, 0);
+      assert.equal(mock.data, raw);
+    }
+  });
+
+  test('Q3b: round-trips valid v1, creates two tasks with unique IDs and rising order, survives resetDemo', () => {
+    const bucket = new Map();
+    const storage = {
+      getItem: (k) => (bucket.has(k) ? bucket.get(k) : null),
+      setItem: (k, v) => bucket.set(k, v),
+    };
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 9, 0);
+    const t1 = addTask(store, { name: 'Alpha', due: now + 200, remainingMinutes: 30, type: 'flexible', minimumSession: 15, priority: 'high' }, now);
+    const t2 = addTask(store, { name: 'Beta', due: now + 240, remainingMinutes: 30, type: 'flexible', minimumSession: 15, priority: 'medium' }, now);
+    assert.notEqual(t1.task.id, t2.task.id);
+    assert.ok(t2.task.order > t1.task.order);
+
+    const saved = savePersonalState(store.modes.personal.state, storage);
+    assert.equal(saved.ok, true);
+    const loaded = loadPersonalState(storage, now);
+    assert.equal(loaded.ok, true);
+    resetDemo(store);
+    assert.deepEqual(store.modes.personal.state.tasks.map((t) => t.id), [t1.task.id, t2.task.id]);
+  });
+
+  test('Q3c: distinguishes SecurityError on read and QuotaExceededError on write', () => {
+    const securityStorage = {
+      getItem() {
+        const err = new Error('denied');
+        err.name = 'SecurityError';
+        throw err;
+      },
+      setItem() {},
+    };
+    const secRes = loadPersonalState(securityStorage);
+    assert.equal(secRes.ok, false);
+    assert.equal(secRes.status, 'unavailable');
+    assert.equal(secRes.available, false);
+
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const quotaStorage = {
+      getItem: () => null,
+      setItem() {
+        const err = new Error('quota exceeded');
+        err.name = 'QuotaExceededError';
+        throw err;
+      },
+    };
+    const qRes = savePersonalState(store.modes.personal.state, quotaStorage);
+    assert.equal(qRes.ok, false);
+    assert.equal(qRes.code, 'QUOTA_EXCEEDED');
+    assert.equal(qRes.available, false);
+  });
+
+  test('Q3d: detects cross-tab write conflict and refuses to overwrite newer snapshot', () => {
+    const bucket = new Map();
+    const storage = {
+      getItem: (k) => (bucket.has(k) ? bucket.get(k) : null),
+      setItem: (k, v) => bucket.set(k, v),
+    };
+    const now = wibToEpochMin(2027, 1, 12, 9, 0);
+    const tabA = makeDemoStore();
+    switchMode(tabA, 'personal');
+    addTask(tabA, { name: 'Initial', due: now + 300, remainingMinutes: 30, type: 'flexible', minimumSession: 15, priority: 'high' }, now);
+    const s0 = savePersonalState(tabA.modes.personal.state, storage);
+    assert.equal(s0.ok, true);
+
+    const tabB = makeDemoStore();
+    switchMode(tabB, 'personal');
+    tabB.modes.personal.state = cloneState(tabA.modes.personal.state);
+
+    // Tab A updates and saves
+    editTask(tabA, tabA.modes.personal.state.tasks[0].id, { name: 'From Tab A' }, now);
+    const sA = savePersonalState(tabA.modes.personal.state, storage, { expectedRaw: s0.raw });
+    assert.equal(sA.ok, true);
+
+    // Tab B tries to save using stale s0.raw
+    editTask(tabB, tabB.modes.personal.state.tasks[0].id, { name: 'From Tab B' }, now);
+    const sB = savePersonalState(tabB.modes.personal.state, storage, { expectedRaw: s0.raw });
+    assert.equal(sB.ok, false);
+    assert.equal(sB.code, 'CONFLICT');
+
+    const latest = loadPersonalState(storage, now);
+    assert.equal(latest.state.tasks[0].name, 'From Tab A');
+  });
+
+  test('Q5a: blocks Flexible task when 0 < remaining < minimumSession and accepts when remaining === min or 0', () => {
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 9, 0);
+    const task = addTask(
+      store,
+      { name: 'Notes', due: now + 300, remainingMinutes: 30, type: 'flexible', minimumSession: 20, priority: 'medium' },
+      now
+    );
+    assert.equal(task.ok, true);
+    const blocked = editTask(store, task.task.id, { remainingMinutes: 15 }, now);
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.code, 'REMAINING_BELOW_MINIMUM');
+
+    const ok15 = editTask(store, task.task.id, { remainingMinutes: 15, minimumSession: 15 }, now);
+    assert.equal(ok15.ok, true);
+    const done = editTask(store, task.task.id, { remainingMinutes: 0 }, now);
+    assert.equal(done.ok, true);
+  });
+
+  test('Q5b: rejects rollover dates and 24:00 while accepting leap day 2028-02-29 17:00 WIB', () => {
+    assert.equal(parseWibDateTime('2027-02-29', '10:00'), null);
+    assert.equal(parseWibDateTime('2027-02-30', '10:00'), null);
+    assert.equal(parseWibDateTime('2027-04-31', '10:00'), null);
+    assert.equal(parseWibDateTime('2027-01-12', '24:00'), null);
+    assert.equal(parseWibDateTime('2028-02-29', '17:00'), wibToEpochMin(2028, 2, 29, 17, 0));
+  });
+
+  test('Q6a UI: buildCancelFeedback lists every affected task when cancelling a shared slot', () => {
+    const store = makeDemoStore();
+    switchMode(store, 'personal');
+    const now = wibToEpochMin(2027, 1, 12, 8, 0);
+    const start = wibToEpochMin(2027, 1, 12, 10, 0);
+    addTask(store, { name: 'Alpha Task', due: start + 120, remainingMinutes: 30, type: 'flexible', minimumSession: 15, priority: 'high' }, now);
+    addTask(store, { name: 'Beta Task', due: start + 120, remainingMinutes: 15, type: 'flexible', minimumSession: 15, priority: 'medium' }, now);
+    const slot = addAvailability(store, { label: 'Shared', start, end: start + 45 }, now);
+    const cancelled = cancelSlot(store, slot.slot.id, now);
+    const fb = buildCancelFeedback(cancelled.state, slot.slot.id);
+    assert.equal(fb.tone, 'risk');
+    assert.equal(fb.items.length, 2);
+    assert.includes(fb.items[0], 'Alpha Task');
+    assert.includes(fb.items[1], 'Beta Task');
+    assert.includes(fb.note, 'Restore');
   });
 });

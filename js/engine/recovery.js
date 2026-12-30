@@ -9,6 +9,7 @@ import {
   computeScheduleDiff,
   fillIntervalForTask,
   mergeSessions,
+  normalizeTimeInState,
 } from './scheduling.js';
 import {
   formatRecoveryOptionReason,
@@ -16,12 +17,14 @@ import {
 } from '../ui/messages.en.js';
 
 export function simulateSingleMove(baseState, moveSpec, referenceNow) {
-  const baseCheck = validateSchedule(baseState, referenceNow);
+  const workingBase = cloneState(baseState);
+  normalizeTimeInState(workingBase, referenceNow);
+  const baseCheck = validateSchedule(workingBase, referenceNow);
   if (!baseCheck.valid) {
     return { ok: false, reason: 'BASE_INVALID', errors: baseCheck.errors };
   }
 
-  const targetTask = baseState.tasks.find((t) => t.id === moveSpec.targetTaskId);
+  const targetTask = workingBase.tasks.find((t) => t.id === moveSpec.targetTaskId);
   if (!targetTask || targetTask.type !== 'flexible') {
     return { ok: false, reason: 'TARGET_NOT_FLEXIBLE' };
   }
@@ -31,7 +34,7 @@ export function simulateSingleMove(baseState, moveSpec, referenceNow) {
     return { ok: false, reason: 'TARGET_HAS_NO_SHORTFALL' };
   }
 
-  const donor = baseState.sessions.find((s) => s.id === moveSpec.donorSessionId);
+  const donor = workingBase.sessions.find((s) => s.id === moveSpec.donorSessionId);
   if (!donor) {
     return { ok: false, reason: 'DONOR_NOT_FOUND' };
   }
@@ -42,12 +45,17 @@ export function simulateSingleMove(baseState, moveSpec, referenceNow) {
     return { ok: false, reason: 'DONOR_NOT_AUTOMATIC' };
   }
 
-  const donorSlot = baseState.slots.find((s) => s.id === donor.slotId);
-  if (!donorSlot || donorSlot.status !== 'active' || donorSlot.reservationId !== null) {
+  const donorSlot = workingBase.slots.find((s) => s.id === donor.slotId);
+  if (
+    !donorSlot ||
+    donorSlot.status !== 'active' ||
+    donorSlot.reservationId !== null ||
+    donorSlot.reservationNeedsReview === true
+  ) {
     return { ok: false, reason: 'DONOR_SLOT_LOCKED_OR_INACTIVE' };
   }
 
-  const donorTask = baseState.tasks.find((t) => t.id === donor.taskId);
+  const donorTask = workingBase.tasks.find((t) => t.id === donor.taskId);
   if (!donorTask) {
     return { ok: false, reason: 'DONOR_TASK_MISSING' };
   }
@@ -65,12 +73,17 @@ export function simulateSingleMove(baseState, moveSpec, referenceNow) {
     return { ok: false, reason: 'NO_OP_MOVE' };
   }
 
-  const toSlot = baseState.slots.find((s) => s.id === moveSpec.toSlotId);
-  if (!toSlot || toSlot.status !== 'active' || toSlot.reservationId !== null) {
+  const toSlot = workingBase.slots.find((s) => s.id === moveSpec.toSlotId);
+  if (
+    !toSlot ||
+    toSlot.status !== 'active' ||
+    toSlot.reservationId !== null ||
+    toSlot.reservationNeedsReview === true
+  ) {
     return { ok: false, reason: 'TARGET_SLOT_UNAVAILABLE' };
   }
 
-  const baseGaps = computeFreeGaps(baseState, referenceNow);
+  const baseGaps = computeFreeGaps(workingBase, referenceNow);
   const matchingGap = baseGaps.find(
     (g) => g.slotId === moveSpec.toSlotId && g.start <= toStart && g.end >= toEnd
   );
@@ -78,8 +91,8 @@ export function simulateSingleMove(baseState, moveSpec, referenceNow) {
     return { ok: false, reason: 'NO_MATCHING_FREE_GAP' };
   }
 
-  const baseReservationSig = buildReservationSignature(baseState);
-  const candidate = cloneState(baseState);
+  const baseReservationSig = buildReservationSignature(workingBase);
+  const candidate = cloneState(workingBase);
 
   const remainingSessions = candidate.sessions.filter((s) => s.id !== donor.id);
   const movedSession = createSession({
@@ -152,7 +165,7 @@ export function simulateSingleMove(baseState, moveSpec, referenceNow) {
 
   const recoveredMinutes = baseTargetShortfall - newTargetShortfall;
   const startDeltaMinutes = Math.abs(toStart - donor.start);
-  const diff = computeScheduleDiff(baseState, candidate, null);
+  const diff = computeScheduleDiff(workingBase, candidate, null);
   candidate.lastDiff = diff;
   const scheduleSignature = buildScheduleSignature(candidate.sessions);
 
@@ -202,12 +215,14 @@ export function deduplicateAndRankOptions(options, maxPerTarget = 2) {
 }
 
 export function findRecoveryOptions(baseState, referenceNow) {
-  const baseCheck = validateSchedule(baseState, referenceNow);
+  const workingBase = cloneState(baseState);
+  normalizeTimeInState(workingBase, referenceNow);
+  const baseCheck = validateSchedule(workingBase, referenceNow);
   if (!baseCheck.valid) {
     return [];
   }
 
-  const flexibleShortfallTasks = baseState.tasks
+  const flexibleShortfallTasks = workingBase.tasks
     .filter((t) => t.type === 'flexible' && (baseCheck.shortfalls[t.id] ?? 0) > 0)
     .sort((a, b) => {
       if (a.due !== b.due) return a.due - b.due;
@@ -216,27 +231,34 @@ export function findRecoveryOptions(baseState, referenceNow) {
       return a.order - b.order;
     });
 
-  const gaps = computeFreeGaps(baseState, referenceNow);
+  const gaps = computeFreeGaps(workingBase, referenceNow);
   const allOptions = [];
 
   for (const targetTask of flexibleShortfallTasks) {
     const seenSignatures = new Set();
     const targetOptions = [];
 
-    const donorCandidates = baseState.sessions
+    const donorCandidates = workingBase.sessions
       .filter((s) => {
         if (s.taskId === targetTask.id) return false;
         if (s.allocationType !== 'automatic' || s.reservationId !== null) return false;
-        const slot = baseState.slots.find((sl) => sl.id === s.slotId);
-        if (!slot || slot.status !== 'active' || slot.reservationId !== null) return false;
-        const donorTask = baseState.tasks.find((t) => t.id === s.taskId);
+        const slot = workingBase.slots.find((sl) => sl.id === s.slotId);
+        if (
+          !slot ||
+          slot.status !== 'active' ||
+          slot.reservationId !== null ||
+          slot.reservationNeedsReview === true
+        ) {
+          return false;
+        }
+        const donorTask = workingBase.tasks.find((t) => t.id === s.taskId);
         if (!donorTask) return false;
         return (PRIORITY_RANK[donorTask.priority] ?? 0) <= (PRIORITY_RANK[targetTask.priority] ?? 0);
       })
       .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
 
     for (const donor of donorCandidates) {
-      const donorTask = baseState.tasks.find((t) => t.id === donor.taskId);
+      const donorTask = workingBase.tasks.find((t) => t.id === donor.taskId);
       const donorDuration = donor.end - donor.start;
 
       for (const gap of gaps) {
@@ -246,7 +268,7 @@ export function findRecoveryOptions(baseState, referenceNow) {
         if (gap.slotId === donor.slotId && toStart === donor.start) continue;
 
         const sim = simulateSingleMove(
-          baseState,
+          workingBase,
           {
             targetTaskId: targetTask.id,
             donorSessionId: donor.id,
@@ -263,8 +285,8 @@ export function findRecoveryOptions(baseState, referenceNow) {
         const id = `move-${targetTask.id}-${donor.id}-${gap.slotId}-${toStart}`;
         targetOptions.push({
           id,
-          mode: baseState.mode,
-          baseVersion: baseState.version,
+          mode: workingBase.mode,
+          baseVersion: workingBase.version,
           targetTaskId: targetTask.id,
           donorSessionId: donor.id,
           donorTaskId: donorTask.id,

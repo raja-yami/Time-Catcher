@@ -17,11 +17,15 @@ import {
 import {
   mergeSessions,
   computeFreeGaps,
+  computeCapacitySummary,
   fillShortfalls,
   computeScheduleDiff,
   removeSlotSessions,
   cancelSlotInState,
   editTaskInState,
+  normalizeTimeInState,
+  getBlockedIntervals,
+  getReservationReviewItems,
   reserveSingleSessionInState,
 } from '../js/engine/scheduling.js';
 import {
@@ -580,5 +584,194 @@ describe('A12 · Single session manual reservation and review on cancel', () => 
     assert.equal(fitSlot.reservationNeedsReview, true);
     assert.equal(state.sessions.length, 0);
     assert.equal(validateSchedule(state, refNow).shortfalls['t-single'], 45);
+  });
+});
+
+describe('Q1, Q2, U4 · Repair audit regressions', () => {
+  test('Q1a: switching Single 60m reserved task to Flexible 30m clears lock and prevents NEGATIVE_SHORTFALL', () => {
+    const refNow = wibToEpochMin(2027, 1, 11, 8, 0);
+    const s1 = wibToEpochMin(2027, 1, 12, 10, 0);
+    const state = createModeState('personal', {
+      tasks: [
+        createTask({
+          id: 't-single',
+          name: 'Mock Exam',
+          due: wibToEpochMin(2027, 1, 13, 18, 0),
+          remainingMinutes: 60,
+          type: 'single',
+          priority: 'high',
+          order: 1,
+        }),
+      ],
+      slots: [createSlot({ id: 'slot-1', label: 'A', start: s1, end: s1 + 60, status: 'active' })],
+      sessions: [],
+    });
+
+    const reserved = reserveSingleSessionInState(state, 't-single', 'slot-1', refNow);
+    assert.equal(reserved.ok, true);
+
+    const switched = editTaskInState(
+      state,
+      't-single',
+      { type: 'flexible', remainingMinutes: 30, minimumSession: 15 },
+      refNow
+    );
+    assert.equal(switched.ok, true);
+    const slot = state.slots.find((s) => s.id === 'slot-1');
+    assert.equal(slot.reservationId, null);
+    assert.equal(slot.reservedTaskId, null);
+    assert.equal(slot.reservationNeedsReview, false);
+
+    const check = validateSchedule(state, refNow);
+    assert.equal(check.valid, true);
+    assert.ok(check.scheduledByTask['t-single'] <= 30);
+    assert.equal(check.errors.some((e) => e.code === 'NEGATIVE_SHORTFALL'), false);
+    assert.equal(state.sessions.every((s) => s.allocationType === 'automatic' && s.reservationId === null), true);
+  });
+
+  test('Q1b: switching Flexible 60m (2×30m) to Single removes all auto sessions and allows single 60m reserve', () => {
+    const refNow = wibToEpochMin(2027, 1, 11, 8, 0);
+    const s1 = wibToEpochMin(2027, 1, 12, 10, 0);
+    const s2 = wibToEpochMin(2027, 1, 12, 12, 0);
+    const s60 = wibToEpochMin(2027, 1, 12, 15, 0);
+    const state = createModeState('personal', {
+      tasks: [
+        createTask({
+          id: 't-flex',
+          name: 'Essay',
+          due: wibToEpochMin(2027, 1, 13, 18, 0),
+          remainingMinutes: 60,
+          type: 'flexible',
+          minimumSession: 15,
+          priority: 'high',
+          order: 1,
+        }),
+      ],
+      slots: [
+        createSlot({ id: 's1', label: 'A', start: s1, end: s1 + 30, status: 'active' }),
+        createSlot({ id: 's2', label: 'B', start: s2, end: s2 + 30, status: 'active' }),
+        createSlot({ id: 's60', label: 'C', start: s60, end: s60 + 60, status: 'active' }),
+      ],
+      sessions: [],
+    });
+
+    fillShortfalls(state, refNow);
+    assert.equal(state.sessions.length, 2);
+
+    const switched = editTaskInState(state, 't-flex', { type: 'single' }, refNow);
+    assert.equal(switched.ok, true);
+    const task = state.tasks.find((t) => t.id === 't-flex');
+    assert.equal(task.minimumSession, null);
+    assert.equal(task.remainingMinutes, 60);
+    assert.equal(state.sessions.filter((s) => s.taskId === 't-flex').length, 0);
+    assert.equal(validateSchedule(state, refNow).valid, true);
+
+    const res = reserveSingleSessionInState(state, 't-flex', 's60', refNow);
+    assert.equal(res.ok, true);
+    assert.equal(validateSchedule(state, refNow).valid, true);
+  });
+
+  test('Q2a: manual reservation at start === now stays valid; past start releases lock, flags review, and blocks slot', () => {
+    const start = wibToEpochMin(2027, 1, 12, 10, 0);
+    const end = wibToEpochMin(2027, 1, 12, 11, 0);
+    const makeBase = () => {
+      const s = createModeState('personal', {
+        tasks: [
+          createTask({
+            id: 't-single',
+            name: 'Lab Exam',
+            due: wibToEpochMin(2027, 1, 12, 18, 0),
+            remainingMinutes: 60,
+            type: 'single',
+            priority: 'high',
+            order: 1,
+          }),
+          createTask({
+            id: 't-flex',
+            name: 'Reading',
+            due: wibToEpochMin(2027, 1, 12, 18, 0),
+            remainingMinutes: 30,
+            type: 'flexible',
+            minimumSession: 15,
+            priority: 'low',
+            order: 2,
+          }),
+        ],
+        slots: [
+          createSlot({ id: 'slot-m', label: 'M', start, end, status: 'active' }),
+        ],
+        sessions: [],
+      });
+      reserveSingleSessionInState(s, 't-single', 'slot-m', wibToEpochMin(2027, 1, 12, 9, 0));
+      return s;
+    };
+
+    const atStart = makeBase();
+    normalizeTimeInState(atStart, start);
+    assert.equal(validateSchedule(atStart, start).valid, true);
+    assert.equal(atStart.sessions.length, 1);
+    assert.equal(atStart.slots[0].reservationId !== null, true);
+
+    const inProgress = makeBase();
+    const now1001 = wibToEpochMin(2027, 1, 12, 10, 1);
+    normalizeTimeInState(inProgress, now1001);
+    assert.equal(validateSchedule(inProgress, now1001).valid, true);
+    assert.equal(inProgress.sessions.length, 0);
+    assert.equal(inProgress.slots[0].reservationId, null);
+    assert.equal(inProgress.slots[0].reservationNeedsReview, true);
+    assert.equal(inProgress.tasks.find((t) => t.id === 't-single').remainingMinutes, 60);
+    assert.equal(getBlockedIntervals(inProgress, now1001).length, 1);
+    fillShortfalls(inProgress, now1001);
+    assert.equal(inProgress.sessions.length, 0);
+    const reviewItems = getReservationReviewItems(inProgress, now1001);
+    assert.equal(reviewItems.length, 1);
+    assert.equal(reviewItems[0].isInProgress, true);
+
+    const ended = makeBase();
+    normalizeTimeInState(ended, end);
+    assert.equal(validateSchedule(ended, end).valid, true);
+    assert.equal(ended.slots[0].reservationNeedsReview, true);
+    assert.equal(getBlockedIntervals(ended, end).length, 0);
+  });
+
+  test('U4a: capacity summary unions free gaps clipped to nearest upcoming deadline', () => {
+    const refNow = wibToEpochMin(2027, 1, 12, 14, 0);
+    const due = wibToEpochMin(2027, 1, 12, 17, 0);
+    const state = createModeState('personal', {
+      tasks: [
+        createTask({
+          id: 't1',
+          name: 'Homework',
+          due,
+          remainingMinutes: 30,
+          type: 'flexible',
+          minimumSession: 30,
+          priority: 'high',
+          order: 1,
+        }),
+      ],
+      slots: [
+        createSlot({
+          id: 's1',
+          label: 'Gap1',
+          start: wibToEpochMin(2027, 1, 12, 15, 0),
+          end: wibToEpochMin(2027, 1, 12, 15, 15),
+          status: 'active',
+        }),
+        createSlot({
+          id: 's2',
+          label: 'Gap2',
+          start: wibToEpochMin(2027, 1, 12, 16, 50),
+          end: wibToEpochMin(2027, 1, 12, 17, 20),
+          status: 'active',
+        }),
+      ],
+      sessions: [],
+    });
+
+    const summary = computeCapacitySummary(state, refNow, 0);
+    assert.equal(summary.freeMinutesBeforeNearestDue, 25);
+    assert.equal(summary.totalShortfall, 30);
+    assert.equal(summary.validOptionsCount, 0);
   });
 });

@@ -9,7 +9,11 @@ import {
   formatWibTimeWithZone,
 } from '../engine/time.js';
 import { validateSchedule } from '../engine/validation.js';
-import { computeFreeGaps } from '../engine/scheduling.js';
+import {
+  computeCapacitySummary,
+  computeFreeGaps,
+  getReservationReviewItems,
+} from '../engine/scheduling.js';
 import {
   ACTION_LABELS,
   DIFF_LABELS,
@@ -75,6 +79,7 @@ function renderSessionLine(doc, state, session, options = {}) {
     isProjected = false,
     isLeaving = false,
     sourceLabel = null,
+    dayChangeText = null,
   } = options;
 
   const classes = ['session-line'];
@@ -95,11 +100,14 @@ function renderSessionLine(doc, state, session, options = {}) {
       `${formatWibRange(session.start, session.end)} (${duration} min)`
     )
   );
+  if (dayChangeText) {
+    main.appendChild(el(doc, 'span', 'day-change-note', dayChangeText));
+  }
   line.appendChild(main);
 
   const tags = el(doc, 'div', 'session-tags');
   if (isLeaving) {
-    tags.appendChild(makeChip(doc, 'Moving out', 'chip-preview'));
+    tags.appendChild(makeChip(doc, `${DIFF_LABELS.IF_APPLIED} · Moving out`, 'chip-preview'));
   }
 
   const change = findSessionDiff(diff, session);
@@ -155,12 +163,30 @@ export function renderScheduleFeedback(doc, feedback) {
   banner.hidden = !feedback?.text;
   banner.className = feedback?.tone ? `feedback-banner tone-${feedback.tone}` : 'feedback-banner';
   message.setAttribute('role', feedback?.tone === 'risk' ? 'alert' : 'status');
-  message.textContent = feedback?.text ?? '';
+  message.replaceChildren();
+
+  if (feedback?.text) {
+    if (Array.isArray(feedback.items) && feedback.items.length > 1) {
+      message.appendChild(el(doc, 'div', '', feedback.text));
+      const list = el(doc, 'ul', 'feedback-list');
+      for (const item of feedback.items) {
+        list.appendChild(el(doc, 'li', '', item));
+      }
+      message.appendChild(list);
+    } else {
+      message.appendChild(el(doc, 'span', '', feedback.text));
+    }
+    if (feedback.note) {
+      message.appendChild(el(doc, 'p', 'feedback-note', feedback.note));
+    }
+  }
 
   const link = doc.getElementById('recovery-link');
-  link.hidden = !doc.getElementById('shortfall-strip').classList.contains('is-risk');
-  const destination = feedback?.showsShortfall ? banner : doc.getElementById('shortfall-summary');
-  if (link.parentElement !== destination) destination.appendChild(link);
+  if (link) {
+    link.hidden = !doc.getElementById('shortfall-strip').classList.contains('is-risk');
+    const destination = feedback?.showsShortfall ? banner : doc.getElementById('shortfall-summary');
+    if (destination && link.parentElement !== destination) destination.appendChild(link);
+  }
 }
 
 export function focusSlotAction(doc, slotId) {
@@ -168,7 +194,7 @@ export function focusSlotAction(doc, slotId) {
     ? CSS.escape(slotId)
     : slotId;
   const row = doc.querySelector(`#slots-list [data-slot-id="${selectorId}"]`);
-  const btn = row?.querySelector('[data-slot-action]');
+  const btn = row?.querySelector('[data-slot-action]:not(:disabled)');
   if (btn && typeof btn.focus === 'function') btn.focus();
 }
 
@@ -187,6 +213,184 @@ export function focusTaskAction(doc, taskId, action) {
   if (target && typeof target.focus === 'function') target.focus();
 }
 
+export function renderStorageAlert(doc, storageState, handlers) {
+  const banner = doc.getElementById('storage-alert-banner');
+  const message = doc.getElementById('storage-alert-message');
+  const actions = doc.getElementById('storage-alert-actions');
+  if (!banner || !message || !actions) return;
+
+  actions.replaceChildren();
+  if (!storageState || !storageState.message) {
+    banner.hidden = true;
+    message.textContent = '';
+    return;
+  }
+
+  banner.hidden = false;
+  message.textContent = storageState.message;
+
+  if (storageState.status === 'corrupt-blocked') {
+    const downloadBtn = el(doc, 'button', 'btn btn-secondary', 'Download raw backup');
+    downloadBtn.type = 'button';
+    downloadBtn.addEventListener('click', () => handlers.onDownloadRawBackup?.());
+    actions.appendChild(downloadBtn);
+
+    const retryLoadBtn = el(doc, 'button', 'btn btn-secondary', 'Retry load');
+    retryLoadBtn.type = 'button';
+    retryLoadBtn.addEventListener('click', () => handlers.onRetryLoadStorage?.());
+    actions.appendChild(retryLoadBtn);
+  } else if (storageState.status === 'conflict') {
+    const reloadBtn = el(doc, 'button', 'btn btn-secondary', 'Reload saved schedule');
+    reloadBtn.type = 'button';
+    reloadBtn.addEventListener('click', () => handlers.onReloadFromStorage?.());
+    actions.appendChild(reloadBtn);
+  } else if (storageState.status === 'unsaved-error' || storageState.status === 'unavailable') {
+    const retrySaveBtn = el(doc, 'button', 'btn btn-secondary', 'Retry save');
+    retrySaveBtn.type = 'button';
+    retrySaveBtn.addEventListener('click', () => handlers.onRetrySaveStorage?.());
+    actions.appendChild(retrySaveBtn);
+  }
+}
+
+function renderCapacityStrip(doc, state, preview, options, effectiveNow) {
+  const strip = doc.getElementById('capacity-strip');
+  if (!strip) return;
+  strip.replaceChildren();
+
+  const summary = computeCapacitySummary(state, effectiveNow, options.length);
+  const addMetric = (label, value, variant = '') => {
+    const item = el(doc, 'span', variant ? `capacity-item ${variant}` : 'capacity-item');
+    item.appendChild(doc.createTextNode(`${label}: `));
+    item.appendChild(el(doc, 'strong', '', value));
+    strip.appendChild(item);
+  };
+
+  addMetric(
+    'Shortfall',
+    `${summary.totalShortfall} min`,
+    summary.totalShortfall > 0 ? 'is-risk' : 'is-ok'
+  );
+  addMetric(
+    'Free before next deadline',
+    summary.freeMinutesBeforeNearestDue === null ? 'N/A' : `${summary.freeMinutesBeforeNearestDue} min`
+  );
+  addMetric('Valid options', String(summary.validOptionsCount));
+  if (summary.overdueTaskCount > 0) {
+    addMetric('Overdue', String(summary.overdueTaskCount), 'is-risk');
+  }
+  if (preview && preview.shortfallsAfter) {
+    const projectedShortfall = state.tasks
+      .filter((t) => t.remainingMinutes > 0)
+      .reduce((sum, t) => sum + Math.max(0, preview.shortfallsAfter[t.id] ?? 0), 0);
+    strip.appendChild(
+      makeChip(doc, `${DIFF_LABELS.IF_APPLIED}: ${projectedShortfall} min short`, 'chip-preview')
+    );
+  }
+}
+
+function renderPreviewBar(doc, state, preview, validation, options, handlers) {
+  const bar = doc.getElementById('preview-bar');
+  if (!bar) return;
+  bar.replaceChildren();
+  if (!preview) {
+    bar.hidden = true;
+    return;
+  }
+
+  const option = options.find((o) => o.id === preview.optionId) ?? null;
+  const targetTask = option ? state.tasks.find((t) => t.id === option.targetTaskId) : null;
+  const donorSession = state.sessions.find((s) => s.id === preview.donorSessionId);
+  const donorName = donorSession ? getTaskName(state, donorSession.taskId) : 'Session';
+  const fromHeading = formatSlotHeading(getSlotLabel(state, preview.fromSlotId));
+  const toHeading = formatSlotHeading(getSlotLabel(state, preview.toSlotId));
+
+  const info = el(doc, 'div', 'preview-bar-info');
+  info.appendChild(el(doc, 'p', 'preview-bar-title', preview.title));
+  const meta = el(doc, 'div', 'preview-bar-meta');
+  meta.appendChild(el(doc, 'span', '', 'Active schedule unchanged'));
+  if (targetTask && preview.shortfallsAfter[targetTask.id] !== undefined) {
+    const beforeShort = validation.shortfalls[targetTask.id] ?? 0;
+    const afterShort = preview.shortfallsAfter[targetTask.id];
+    meta.appendChild(
+      el(doc, 'span', '', `${targetTask.name} ${beforeShort} → ${afterShort} min if applied`)
+    );
+  }
+  meta.appendChild(el(doc, 'span', '', `${donorName} ${fromHeading} → ${toHeading}`));
+  info.appendChild(meta);
+
+  const actions = el(doc, 'div', 'preview-bar-actions');
+  const hideBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.HIDE_PREVIEW);
+  hideBtn.type = 'button';
+  hideBtn.dataset.focusKey = `option:hide:${preview.optionId}`;
+  hideBtn.addEventListener('click', () => handlers.onClearPreview(preview.optionId));
+
+  const applyBtn = el(doc, 'button', 'btn btn-primary', ACTION_LABELS.APPLY);
+  applyBtn.type = 'button';
+  applyBtn.dataset.focusKey = 'preview-bar:apply';
+  applyBtn.addEventListener('click', () => {
+    if (option) handlers.onApplyOption(option);
+  });
+
+  actions.appendChild(hideBtn);
+  actions.appendChild(applyBtn);
+
+  bar.appendChild(info);
+  bar.appendChild(actions);
+  bar.hidden = false;
+}
+
+function renderReviewAlerts(doc, state, effectiveNow, handlers) {
+  const wrap = doc.getElementById('review-alerts');
+  if (!wrap) return;
+  wrap.replaceChildren();
+  const items = getReservationReviewItems(state, effectiveNow);
+  if (items.length === 0) {
+    wrap.hidden = true;
+    return;
+  }
+
+  wrap.hidden = false;
+  for (const item of items) {
+    const box = el(doc, 'div', 'review-alert-item');
+    const slotHeading = formatSlotHeading(item.slotLabel);
+    const reasonText =
+      item.reason === 'cancelled'
+        ? 'was cancelled'
+        : item.isInProgress
+          ? 'is in progress (protected until review or end)'
+          : 'has passed';
+    box.appendChild(
+      el(
+        doc,
+        'p',
+        'review-alert-text',
+        `${DIFF_LABELS.REVIEW_REQUIRED}: "${item.taskName}" (${item.remainingMinutes} min) — ${slotHeading} ${formatWibSlotDate(item.start)} ${formatWibRange(item.start, item.end)} ${reasonText}.`
+      )
+    );
+    const actions = el(doc, 'div', 'review-alert-actions');
+    const logBtn = el(doc, 'button', 'btn btn-secondary', 'Log progress');
+    logBtn.type = 'button';
+    logBtn.dataset.focusKey = `review:log:${item.slotId}`;
+    logBtn.addEventListener('click', (e) => handlers.onOpenEditTask(item.taskId, e.currentTarget));
+
+    const reserveBtn = el(doc, 'button', 'btn btn-primary', ACTION_LABELS.RESERVE_SLOT);
+    reserveBtn.type = 'button';
+    reserveBtn.dataset.focusKey = `review:reserve:${item.slotId}`;
+    reserveBtn.addEventListener('click', (e) => handlers.onOpenReserve(item.taskId, e.currentTarget));
+
+    const clearBtn = el(doc, 'button', 'btn btn-quiet', 'Clear review');
+    clearBtn.type = 'button';
+    clearBtn.dataset.focusKey = `review:clear:${item.slotId}`;
+    clearBtn.addEventListener('click', () => handlers.onDismissReview(item.slotId));
+
+    actions.appendChild(logBtn);
+    actions.appendChild(reserveBtn);
+    actions.appendChild(clearBtn);
+    box.appendChild(actions);
+    wrap.appendChild(box);
+  }
+}
+
 export function renderScheduleView(doc, context, handlers) {
   const {
     mode,
@@ -198,6 +402,7 @@ export function renderScheduleView(doc, context, handlers) {
     feedback,
     theme,
     storageAvailable = true,
+    storageState = null,
   } = context;
 
   const btnDemo = doc.getElementById('btn-mode-demo');
@@ -205,15 +410,13 @@ export function renderScheduleView(doc, context, handlers) {
   btnDemo.setAttribute('aria-pressed', String(mode === 'demo'));
   btnPersonal.setAttribute('aria-pressed', String(mode === 'personal'));
 
-  const btnTheme = doc.getElementById('btn-theme-toggle');
-  if (btnTheme) {
-    const isDark = theme === 'dark';
+  const isDark = theme === 'dark';
+  for (const id of ['btn-theme-toggle', 'btn-theme-toggle-desktop']) {
+    const btnTheme = doc.getElementById(id);
+    if (!btnTheme) continue;
     btnTheme.setAttribute('aria-pressed', String(isDark));
     btnTheme.textContent = isDark ? 'Light theme' : 'Dark theme';
-    btnTheme.setAttribute(
-      'aria-label',
-      isDark ? 'Switch to light theme' : 'Switch to dark theme'
-    );
+    btnTheme.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
   }
 
   const clockBanner = doc.getElementById('clock-banner');
@@ -224,40 +427,77 @@ export function renderScheduleView(doc, context, handlers) {
   clockBanner.textContent = rawClockText.replace(' WIB', '\u00A0WIB');
 
   const validation = validateSchedule(state, effectiveNow);
-  const totalShortfall = Object.values(validation.shortfalls).reduce(
-    (sum, val) => sum + Math.max(0, val),
+  const activeTasks = state.tasks.filter((t) => t.remainingMinutes > 0);
+  const totalShortfall = activeTasks.reduce(
+    (sum, t) => sum + Math.max(0, validation.shortfalls[t.id] ?? 0),
     0
   );
   const shortfallStrip = doc.getElementById('shortfall-strip');
-  const atRiskTasks = state.tasks.filter((t) => (validation.shortfalls[t.id] ?? 0) > 0);
+  const shortfallDetails = doc.getElementById('shortfall-details');
+  const shortfallDetailsSummary = doc.getElementById('shortfall-details-summary');
+  const shortfallDetailsList = doc.getElementById('shortfall-details-list');
+  const atRiskTasks = activeTasks.filter((t) => (validation.shortfalls[t.id] ?? 0) > 0);
 
   if (state.tasks.length === 0) {
     shortfallStrip.textContent = 'No tasks scheduled yet.';
     shortfallStrip.className = 'clock-meta';
-  } else if (totalShortfall > 0) {
-    const atRisk = atRiskTasks.map((t) => `${t.name}: ${validation.shortfalls[t.id]} min needed`);
-    shortfallStrip.textContent = atRisk.join(' · ');
+    if (shortfallDetails) shortfallDetails.hidden = true;
+  } else if (atRiskTasks.length === 1) {
+    const t = atRiskTasks[0];
+    shortfallStrip.textContent = `${t.name}: ${validation.shortfalls[t.id]} min needed`;
     shortfallStrip.className = 'clock-meta is-risk';
+    if (shortfallDetails) shortfallDetails.hidden = true;
+  } else if (atRiskTasks.length > 1) {
+    shortfallStrip.textContent = `${atRiskTasks.length} tasks short · ${totalShortfall} min total`;
+    shortfallStrip.className = 'clock-meta is-risk';
+    if (shortfallDetails && shortfallDetailsSummary && shortfallDetailsList) {
+      shortfallDetails.hidden = false;
+      shortfallDetailsSummary.textContent = `Show ${atRiskTasks.length} short tasks`;
+      shortfallDetailsList.replaceChildren();
+      for (const t of atRiskTasks) {
+        shortfallDetailsList.appendChild(
+          el(doc, 'li', '', `${t.name}: ${validation.shortfalls[t.id]} min needed`)
+        );
+      }
+    }
   } else {
     shortfallStrip.textContent = MESSAGES.ALL_FIT;
     shortfallStrip.className = 'clock-meta is-ok';
+    if (shortfallDetails) shortfallDetails.hidden = true;
   }
+
+  renderCapacityStrip(doc, state, preview, options, effectiveNow);
+  renderStorageAlert(doc, storageState, handlers);
 
   const btnUndo = doc.getElementById('btn-undo');
   btnUndo.disabled = !undoAvailable;
 
-  const btnAddTask = doc.getElementById('btn-add-task');
-  const btnAddAvailability = doc.getElementById('btn-add-availability');
-  if (totalShortfall > 0) {
-    if (btnAddTask) btnAddTask.className = 'btn btn-secondary';
-    if (btnAddAvailability) btnAddAvailability.className = 'btn btn-secondary';
-  } else {
-    if (btnAddTask) btnAddTask.className = 'btn btn-primary';
-    if (btnAddAvailability) btnAddAvailability.className = 'btn btn-secondary';
+  // Determine single primary CTA per context (U1)
+  const hasSingleShort = atRiskTasks.some((t) => t.type === 'single');
+  let primaryCta = 'none';
+  if (preview) {
+    primaryCta = 'preview-apply';
+  } else if (mode === 'demo' && totalShortfall === 0 && state.slots.some((s) => s.id === 'slot-a' && s.status === 'active')) {
+    primaryCta = 'cancel-slot-a';
+  } else if (totalShortfall > 0 && options.length > 0) {
+    primaryCta = 'first-option-preview';
+  } else if (hasSingleShort) {
+    primaryCta = 'reserve-single';
+  } else if (totalShortfall > 0 && options.length === 0) {
+    primaryCta = 'empty-add-availability';
+  } else if (state.tasks.length === 0) {
+    primaryCta = 'empty-add-task';
   }
 
-  const btnReset = doc.getElementById('btn-reset-demo');
-  btnReset.hidden = mode !== 'demo';
+  const btnAddTask = doc.getElementById('btn-add-task');
+  const btnAddAvailability = doc.getElementById('btn-add-availability');
+  if (btnAddTask) btnAddTask.className = 'btn btn-secondary';
+  if (btnAddAvailability) btnAddAvailability.className = 'btn btn-secondary';
+
+  for (const id of ['btn-reset-demo', 'btn-reset-demo-secondary']) {
+    const btnReset = doc.getElementById(id);
+    if (btnReset) btnReset.hidden = mode !== 'demo';
+  }
 
   const personalNoticeText = storageAvailable
     ? MESSAGES.PERSONAL_SCHEDULE_LIFETIME
@@ -279,18 +519,18 @@ export function renderScheduleView(doc, context, handlers) {
   const previewIndicator = doc.getElementById('preview-indicator');
   previewIndicator.hidden = !preview;
 
-  const recoveryPanel = doc.getElementById('recovery-panel');
-  const showMobileBar = totalShortfall > 0 && options.length > 0;
-  if (recoveryPanel) {
-    recoveryPanel.classList.toggle('is-sticky', showMobileBar);
-  }
+  renderPreviewBar(doc, state, preview, validation, options, handlers);
+  renderReviewAlerts(doc, state, effectiveNow, handlers);
 
+  const showMobileBar = totalShortfall > 0 && options.length > 0 && !preview;
   const mobileBar = doc.getElementById('mobile-recovery-bar');
   const mobileText = doc.getElementById('mobile-recovery-text');
   const workspace = doc.getElementById('main-content');
+  const footer = doc.querySelector('.site-footer');
   if (mobileBar && mobileText) {
     mobileBar.hidden = !showMobileBar;
     workspace?.classList.toggle('has-mobile-bar', showMobileBar);
+    footer?.classList.toggle('has-mobile-bar', showMobileBar);
     if (showMobileBar) {
       const topTask = atRiskTasks[0];
       const topShort = topTask ? validation.shortfalls[topTask.id] : totalShortfall;
@@ -301,12 +541,12 @@ export function renderScheduleView(doc, context, handlers) {
     }
   }
 
-  renderSlots(doc, mode, state, preview, effectiveNow, handlers);
-  renderRecovery(doc, state, preview, options, totalShortfall, handlers);
-  renderTasks(doc, mode, state, preview, validation, options, effectiveNow, handlers);
+  renderSlots(doc, mode, state, preview, effectiveNow, primaryCta, handlers);
+  renderRecovery(doc, state, preview, options, totalShortfall, primaryCta, handlers);
+  renderTasks(doc, mode, state, preview, validation, options, effectiveNow, primaryCta, handlers);
 }
 
-function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
+function renderSlots(doc, mode, state, preview, effectiveNow, primaryCta, handlers) {
   const container = doc.getElementById('slots-list');
   container.replaceChildren();
 
@@ -318,8 +558,18 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
     const empty = el(doc, 'div', 'empty-state');
     empty.appendChild(el(doc, 'p', '', 'No study slots added yet.'));
     empty.appendChild(
-      el(doc, 'p', 'empty-detail', 'Use Add availability above to enter free study time.')
+      el(doc, 'p', 'empty-detail', 'Add free study time so Time Catcher can place your tasks.')
     );
+    const cta = el(
+      doc,
+      'button',
+      primaryCta === 'empty-add-availability' ? 'btn btn-primary' : 'btn btn-secondary',
+      ACTION_LABELS.ADD_AVAILABILITY
+    );
+    cta.type = 'button';
+    cta.dataset.focusKey = 'empty:add-availability';
+    cta.addEventListener('click', (e) => handlers.onOpenAvailability(e.currentTarget));
+    empty.appendChild(cta);
     container.appendChild(empty);
     return;
   }
@@ -354,16 +604,20 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
     const row = el(doc, 'article', rowClasses.join(' '));
     row.dataset.slotId = slot.id;
 
+    const slotHeading = formatSlotHeading(slot.label);
+    const hasEnded = Number.isInteger(effectiveNow) && slot.end <= effectiveNow;
+
     const top = el(doc, 'div', 'slot-top');
     const identity = el(doc, 'div', 'slot-identity');
     const headingLine = el(doc, 'div', 'slot-heading-line');
-    const slotHeading = formatSlotHeading(slot.label);
     headingLine.appendChild(el(doc, 'span', 'slot-code', slotHeading));
 
     if (slot.status === 'cancelled') {
       headingLine.appendChild(makeChip(doc, DIFF_LABELS.CANCELLED, 'chip-cancelled'));
     } else if (slot.reservationId !== null) {
       headingLine.appendChild(makeChip(doc, 'Locked', 'chip-neutral'));
+    } else if (slot.reservationNeedsReview === true) {
+      headingLine.appendChild(makeChip(doc, 'Review', 'chip-risk'));
     }
     const donorSession = preview
       ? state.sessions.find((s) => s.id === preview.donorSessionId)
@@ -371,12 +625,12 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
     const donorPreviewName = donorSession ? getTaskName(state, donorSession.taskId) : 'Session';
     if (isSource) {
       headingLine.appendChild(
-        makeChip(doc, `Preview: ${donorPreviewName} moves out`, 'chip-preview')
+        makeChip(doc, `${DIFF_LABELS.IF_APPLIED} · ${donorPreviewName} moves out`, 'chip-preview')
       );
     }
     if (isTarget) {
       headingLine.appendChild(
-        makeChip(doc, `Preview: ${donorPreviewName} moves here`, 'chip-preview')
+        makeChip(doc, `${DIFF_LABELS.IF_APPLIED} · ${donorPreviewName} moves here`, 'chip-preview')
       );
     }
 
@@ -395,22 +649,33 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
 
     const editBtn = el(doc, 'button', 'btn btn-text-quiet', ACTION_LABELS.EDIT_SLOT);
     editBtn.type = 'button';
+    editBtn.dataset.focusKey = `slot:edit:${slot.id}`;
     editBtn.setAttribute('aria-label', `${ACTION_LABELS.EDIT_SLOT} ${slotHeading}`);
     editBtn.addEventListener('click', (e) => handlers.onOpenEditSlot(slot.id, e.currentTarget));
     rowActions.appendChild(editBtn);
 
+    const isPrimaryCancel = primaryCta === 'cancel-slot-a' && slot.id === 'slot-a' && slot.status === 'active';
     const actionBtn = el(
       doc,
       'button',
-      slot.status === 'active' ? 'btn btn-cancel-slot' : 'btn btn-secondary',
+      isPrimaryCancel
+        ? 'btn btn-primary'
+        : slot.status === 'active'
+          ? 'btn btn-cancel-slot'
+          : 'btn btn-secondary',
       slot.status === 'active' ? ACTION_LABELS.CANCEL_SLOT : ACTION_LABELS.RESTORE_SLOT
     );
     actionBtn.type = 'button';
     actionBtn.dataset.slotAction = slot.status === 'active' ? 'cancel' : 'restore';
+    actionBtn.dataset.focusKey = `slot:${slot.status === 'active' ? 'cancel' : 'restore'}:${slot.id}`;
     actionBtn.setAttribute(
       'aria-label',
-      `${slot.status === 'active' ? ACTION_LABELS.CANCEL_SLOT : ACTION_LABELS.RESTORE_SLOT} ${slot.label}`
+      `${slot.status === 'active' ? ACTION_LABELS.CANCEL_SLOT : ACTION_LABELS.RESTORE_SLOT} ${slotHeading}`
     );
+    if (slot.status === 'active' && hasEnded) {
+      actionBtn.disabled = true;
+      actionBtn.title = MESSAGES.SLOT_ENDED;
+    }
     actionBtn.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && event.repeat) event.preventDefault();
     });
@@ -439,7 +704,9 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
         sessionsWrap.appendChild(review);
       } else {
         const note = el(doc, 'div', 'session-line is-free');
-        note.appendChild(el(doc, 'span', 'session-time', 'Slot cancelled. Sessions removed from totals.'));
+        note.appendChild(
+          el(doc, 'span', 'session-time', 'Slot cancelled. Restore reopens this slot without reverting earlier changes.')
+        );
         sessionsWrap.appendChild(note);
       }
     } else {
@@ -449,12 +716,27 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
 
       for (const session of slotSessions) {
         const isLeavingDonor = Boolean(preview && preview.donorSessionId === session.id);
+        const dayChangeText =
+          isLeavingDonor && preview
+            ? formatWibDayKey(preview.fromStart) !== formatWibDayKey(preview.toStart)
+              ? `${formatWibSlotDate(preview.fromStart)} → ${formatWibSlotDate(preview.toStart)}`
+              : null
+            : null;
         sessionsWrap.appendChild(
           renderSessionLine(doc, state, session, {
             diff: state.lastDiff,
             isProjected: false,
             isLeaving: isLeavingDonor,
+            dayChangeText,
           })
+        );
+      }
+
+      if (slotSessions.length > 0 && !hasEnded) {
+        const totalInSlot = slotSessions.reduce((sum, s) => sum + (s.end - s.start), 0);
+        const names = [...new Set(slotSessions.map((s) => getTaskName(state, s.taskId)))].join(', ');
+        sessionsWrap.appendChild(
+          el(doc, 'p', 'slot-impact-note', `Cancelling releases ${totalInSlot} min (${names}).`)
         );
       }
 
@@ -499,17 +781,32 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
 
       if (slotSessions.length === 0 && slotGaps.length === 0) {
         const endedLine = el(doc, 'div', 'session-line is-free');
-        endedLine.appendChild(el(doc, 'span', 'session-time', MESSAGES.SLOT_ENDED));
+        endedLine.appendChild(
+          el(
+            doc,
+            'span',
+            'session-time',
+            slot.reservationNeedsReview
+              ? `${DIFF_LABELS.REVIEW_REQUIRED}. Blocked until reviewed.`
+              : MESSAGES.SLOT_ENDED
+          )
+        );
         sessionsWrap.appendChild(endedLine);
       }
 
       if (preview && (isSource || isTarget)) {
         for (const pSession of projectedInSlot) {
+          const movedHere = isTarget && pSession.id === preview.donorSessionId;
+          const dayChangeText =
+            movedHere && formatWibDayKey(preview.fromStart) !== formatWibDayKey(preview.toStart)
+              ? `${formatWibSlotDate(preview.fromStart)} → ${formatWibSlotDate(preview.toStart)}`
+              : null;
           sessionsWrap.appendChild(
             renderSessionLine(doc, state, pSession, {
               diff: preview.diff,
               isProjected: true,
               sourceLabel: isTarget ? formatSlotHeading(getSlotLabel(state, preview.fromSlotId)) : null,
+              dayChangeText,
             })
           );
         }
@@ -530,7 +827,7 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
   }
 }
 
-function renderRecovery(doc, state, preview, options, totalShortfall, handlers) {
+function renderRecovery(doc, state, preview, options, totalShortfall, primaryCta, handlers) {
   const container = doc.getElementById('recovery-list');
   container.replaceChildren();
 
@@ -559,15 +856,21 @@ function renderRecovery(doc, state, preview, options, totalShortfall, handlers) 
     noneBox.appendChild(
       el(doc, 'p', 'empty-detail', 'No single automatic move improves shortfall without hurting another task.')
     );
-    const addBtn = el(doc, 'button', 'btn btn-primary', ACTION_LABELS.ADD_AVAILABILITY);
+    const addBtn = el(
+      doc,
+      'button',
+      primaryCta === 'empty-add-availability' ? 'btn btn-primary' : 'btn btn-secondary',
+      ACTION_LABELS.ADD_AVAILABILITY
+    );
     addBtn.type = 'button';
+    addBtn.dataset.focusKey = 'recovery:add-availability';
     addBtn.addEventListener('click', (e) => handlers.onOpenAvailability(e.currentTarget));
     noneBox.appendChild(addBtn);
     container.appendChild(noneBox);
     return;
   }
 
-  for (const option of options) {
+  options.forEach((option, index) => {
     const isActivePreview = Boolean(preview && preview.optionId === option.id);
     const card = el(
       doc,
@@ -581,8 +884,8 @@ function renderRecovery(doc, state, preview, options, totalShortfall, handlers) 
 
     const donorName = getTaskName(state, option.donorTaskId);
     const targetName = getTaskName(state, option.targetTaskId);
-    const fromLabel = getSlotLabel(state, option.fromSlotId);
-    const toLabel = getSlotLabel(state, option.toSlotId);
+    const fromHeading = formatSlotHeading(getSlotLabel(state, option.fromSlotId));
+    const toHeading = formatSlotHeading(getSlotLabel(state, option.toSlotId));
 
     const facts = el(doc, 'dl', 'recovery-facts');
     const addFact = (label, value) => {
@@ -594,7 +897,7 @@ function renderRecovery(doc, state, preview, options, totalShortfall, handlers) 
 
     addFact(
       `${donorName} moves`,
-      `${fromLabel} ${formatWibSlotDate(option.fromStart)} ${formatWibRange(option.fromStart, option.fromEnd)} → ${toLabel} ${formatWibSlotDate(option.toStart)} ${formatWibRange(option.toStart, option.toEnd)}`
+      `${fromHeading} ${formatWibSlotDate(option.fromStart)} ${formatWibRange(option.fromStart, option.fromEnd)} → ${toHeading} ${formatWibSlotDate(option.toStart)} ${formatWibRange(option.toStart, option.toEnd)}`
     );
     addFact('Recovered for ' + targetName, `${option.recoveredMinutes} min`);
     addFact(
@@ -608,36 +911,44 @@ function renderRecovery(doc, state, preview, options, totalShortfall, handlers) 
     card.appendChild(facts);
 
     const actions = el(doc, 'div', 'recovery-actions');
+    const isFirstPreviewPrimary = primaryCta === 'first-option-preview' && index === 0;
     const previewBtn = el(
       doc,
       'button',
-      isActivePreview ? 'btn btn-quiet' : 'btn btn-secondary',
-      isActivePreview ? 'Hide preview' : ACTION_LABELS.PREVIEW
+      isActivePreview
+        ? 'btn btn-quiet'
+        : isFirstPreviewPrimary
+          ? 'btn btn-primary'
+          : 'btn btn-secondary',
+      isActivePreview ? ACTION_LABELS.HIDE_PREVIEW : ACTION_LABELS.PREVIEW
     );
     previewBtn.type = 'button';
+    previewBtn.dataset.focusKey = `option:preview:${option.id}`;
     previewBtn.setAttribute('aria-pressed', String(isActivePreview));
     previewBtn.addEventListener('click', () => {
       if (isActivePreview) {
-        handlers.onClearPreview();
+        handlers.onClearPreview(option.id);
       } else {
         handlers.onPreviewOption(option);
       }
     });
 
-    const applyBtn = el(doc, 'button', 'btn btn-primary', ACTION_LABELS.APPLY);
+    const applyBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.APPLY);
     applyBtn.type = 'button';
+    applyBtn.dataset.focusKey = `option:apply:${option.id}`;
     applyBtn.addEventListener('click', () => handlers.onApplyOption(option));
 
     actions.appendChild(previewBtn);
     actions.appendChild(applyBtn);
     card.appendChild(actions);
     container.appendChild(card);
-  }
+  });
 }
 
-function buildTaskRow(doc, mode, task, state, preview, validation, options, effectiveNow, handlers) {
+function buildTaskRow(doc, mode, task, state, preview, validation, options, effectiveNow, primaryCta, handlers) {
   const scheduled = validation.scheduledByTask[task.id] ?? 0;
   const shortfall = validation.shortfalls[task.id] ?? 0;
+  const isCompleted = task.remainingMinutes === 0;
   const taskOptions = options.filter((o) => o.targetTaskId === task.id);
 
   const row = el(doc, 'article', 'task-row');
@@ -661,7 +972,9 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
   top.appendChild(info);
 
   const topActions = el(doc, 'div', 'task-top-actions');
-  if (shortfall > 0) {
+  if (isCompleted) {
+    topActions.appendChild(makeChip(doc, 'Completed', 'chip-ok'));
+  } else if (shortfall > 0) {
     topActions.appendChild(makeChip(doc, `${shortfall} min short`, 'chip-risk'));
   } else {
     topActions.appendChild(el(doc, 'span', 'task-status-ok', 'On track'));
@@ -669,6 +982,7 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
 
   const editBtn = el(doc, 'button', 'btn btn-text-quiet', ACTION_LABELS.EDIT_TASK);
   editBtn.type = 'button';
+  editBtn.dataset.focusKey = `task:edit:${task.id}`;
   editBtn.setAttribute('aria-label', `${ACTION_LABELS.EDIT_TASK} ${task.name}`);
   editBtn.addEventListener('click', (e) => handlers.onOpenEditTask(task.id, e.currentTarget));
   topActions.appendChild(editBtn);
@@ -678,7 +992,7 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
 
   const numbers = el(doc, 'div', 'task-numbers');
   numbers.appendChild(
-    el(doc, 'span', '', `${scheduled} min scheduled · ${task.remainingMinutes} min remaining`)
+    el(doc, 'span', '', `${scheduled} / ${task.remainingMinutes} min scheduled`)
   );
   if (preview && preview.shortfallsAfter[task.id] !== undefined) {
     numbers.appendChild(
@@ -691,7 +1005,7 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
   }
   row.appendChild(numbers);
 
-  if (shortfall > 0) {
+  if (!isCompleted && shortfall > 0) {
     const explanationText =
       task.type === 'single'
         ? formatSingleSessionMessage(task.remainingMinutes)
@@ -707,26 +1021,47 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
 
   const actions = el(doc, 'div', 'task-actions');
 
-  if (mode === 'personal' && task.remainingMinutes > 0) {
-    const minusBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.LOG_15M);
-    minusBtn.type = 'button';
-    minusBtn.dataset.taskAction = 'log-15';
-    minusBtn.title = 'Log 15 minutes completed';
-    minusBtn.setAttribute('aria-label', `Log 15 minutes completed for ${task.name}`);
-    minusBtn.addEventListener('click', () => handlers.onQuickReduceTask(task.id, 15));
-    actions.appendChild(minusBtn);
+  if (mode === 'personal' && isCompleted) {
+    const reopenBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.REOPEN);
+    reopenBtn.type = 'button';
+    reopenBtn.dataset.taskAction = 'reopen';
+    reopenBtn.dataset.focusKey = `task:reopen:${task.id}`;
+    reopenBtn.setAttribute('aria-label', `Reopen ${task.name}`);
+    reopenBtn.addEventListener('click', (e) =>
+      handlers.onOpenEditTask(task.id, e.currentTarget, { reopen: true })
+    );
+    actions.appendChild(reopenBtn);
+  }
+
+  if (mode === 'personal' && !isCompleted) {
+    const logMinutes = Math.min(15, task.remainingMinutes);
+    const logBtn = el(doc, 'button', 'btn btn-secondary', `Log ${logMinutes}m`);
+    logBtn.type = 'button';
+    logBtn.dataset.taskAction = 'log-15';
+    logBtn.dataset.focusKey = `task:log-15:${task.id}`;
+    logBtn.title = `Log ${logMinutes} minutes completed`;
+    logBtn.setAttribute('aria-label', `Log ${logMinutes} minutes completed for ${task.name}`);
+    logBtn.addEventListener('click', (e) => handlers.onQuickReduceTask(task.id, logMinutes, e.currentTarget));
+    actions.appendChild(logBtn);
 
     const doneBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.MARK_DONE);
     doneBtn.type = 'button';
     doneBtn.dataset.taskAction = 'mark-done';
+    doneBtn.dataset.focusKey = `task:done:${task.id}`;
     doneBtn.setAttribute('aria-label', `Mark ${task.name} done`);
     doneBtn.addEventListener('click', () => handlers.onMarkTaskDone(task.id));
     actions.appendChild(doneBtn);
   }
 
-  if (task.type === 'single' && shortfall > 0) {
-    const reserveBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.RESERVE_SLOT);
+  if (!isCompleted && task.type === 'single' && shortfall > 0) {
+    const reserveBtn = el(
+      doc,
+      'button',
+      primaryCta === 'reserve-single' ? 'btn btn-primary' : 'btn btn-secondary',
+      ACTION_LABELS.RESERVE_SLOT
+    );
     reserveBtn.type = 'button';
+    reserveBtn.dataset.focusKey = `task:reserve:${task.id}`;
     reserveBtn.setAttribute('aria-label', `${ACTION_LABELS.RESERVE_SLOT} for ${task.name}`);
     reserveBtn.addEventListener('click', (e) =>
       handlers.onOpenReserve(task.id, e.currentTarget)
@@ -740,7 +1075,7 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
   return row;
 }
 
-function renderTasks(doc, mode, state, preview, validation, options, effectiveNow, handlers) {
+function renderTasks(doc, mode, state, preview, validation, options, effectiveNow, primaryCta, handlers) {
   const container = doc.getElementById('tasks-list');
   container.replaceChildren();
 
@@ -748,8 +1083,18 @@ function renderTasks(doc, mode, state, preview, validation, options, effectiveNo
     const empty = el(doc, 'div', 'empty-state');
     empty.appendChild(el(doc, 'p', '', MESSAGES.NO_TASKS));
     empty.appendChild(
-      el(doc, 'p', 'empty-detail', 'Use Add task above to enter an assignment and its deadline.')
+      el(doc, 'p', 'empty-detail', 'Enter an assignment and its deadline to start tracking time.')
     );
+    const cta = el(
+      doc,
+      'button',
+      primaryCta === 'empty-add-task' ? 'btn btn-primary' : 'btn btn-secondary',
+      ACTION_LABELS.ADD_TASK
+    );
+    cta.type = 'button';
+    cta.dataset.focusKey = 'empty:add-task';
+    cta.addEventListener('click', (e) => handlers.onOpenAddTask(e.currentTarget));
+    empty.appendChild(cta);
     container.appendChild(empty);
     return;
   }
@@ -766,7 +1111,7 @@ function renderTasks(doc, mode, state, preview, validation, options, effectiveNo
 
   for (const task of activeTasks) {
     container.appendChild(
-      buildTaskRow(doc, mode, task, state, preview, validation, options, effectiveNow, handlers)
+      buildTaskRow(doc, mode, task, state, preview, validation, options, effectiveNow, primaryCta, handlers)
     );
   }
 
@@ -776,7 +1121,7 @@ function renderTasks(doc, mode, state, preview, validation, options, effectiveNo
     const body = el(doc, 'div', 'completed-list');
     for (const task of completedTasks) {
       body.appendChild(
-        buildTaskRow(doc, mode, task, state, preview, validation, options, effectiveNow, handlers)
+        buildTaskRow(doc, mode, task, state, preview, validation, options, effectiveNow, primaryCta, handlers)
       );
     }
     group.appendChild(body);
@@ -788,28 +1133,71 @@ export function buildCancelFeedback(state, cancelledSlotId) {
   const diff = state.lastDiff;
   if (!diff || !cancelledSlotId) return null;
   const cancelledSlot = state.slots.find((s) => s.id === cancelledSlotId);
+  const taskById = new Map(state.tasks.map((t) => [t.id, t]));
+  const items = [];
+  let hasShortfall = false;
+
   if (cancelledSlot && cancelledSlot.reservationNeedsReview) {
-    const task = state.tasks.find((t) => t.id === cancelledSlot.reservedTaskId);
+    const task = taskById.get(cancelledSlot.reservedTaskId);
     if (task && task.type === 'single') {
-      return {
-        text: `${DIFF_LABELS.REVIEW_REQUIRED}. ${formatSingleSessionMessage(task.remainingMinutes)}`,
-        tone: 'risk',
-        showsShortfall: true,
-      };
+      hasShortfall = true;
+      items.push(
+        `${task.name}: ${DIFF_LABELS.REVIEW_REQUIRED}. ${formatSingleSessionMessage(task.remainingMinutes)}`
+      );
     }
   }
 
-  const affected = Object.values(diff.byTask).find((entry) => entry.lostMinutes > 0);
-  if (!affected) {
-    return { text: 'Slot cancelled.', tone: 'neutral', showsShortfall: false };
+  const affectedEntries = Object.values(diff.byTask)
+    .filter((entry) => entry.lostMinutes > 0)
+    .sort((a, b) => {
+      const oa = taskById.get(a.taskId)?.order ?? 0;
+      const ob = taskById.get(b.taskId)?.order ?? 0;
+      return oa - ob;
+    });
+
+  for (const entry of affectedEntries) {
+    if (entry.shortfallMinutes > 0) hasShortfall = true;
+    const task = taskById.get(entry.taskId);
+    if (task && task.type === 'single' && cancelledSlot?.reservedTaskId === task.id) {
+      continue;
+    }
+    const summary = formatCancelSummary({
+      lostMinutes: entry.lostMinutes,
+      recoveredMinutes: entry.recoveredMinutes,
+      shortfallMinutes: entry.shortfallMinutes,
+    });
+    if (affectedEntries.length === 1 && items.length === 0) {
+      items.push(summary);
+    } else {
+      items.push(`${task?.name ?? entry.taskId}: ${summary}`);
+    }
   }
+
+  if (items.length === 0) {
+    return {
+      text: 'Slot cancelled.',
+      note: 'Restore reopens this slot without reverting earlier changes.',
+      tone: 'neutral',
+      showsShortfall: false,
+      items: [],
+    };
+  }
+
+  if (items.length === 1) {
+    return {
+      text: items[0],
+      note: 'Restore reopens this slot without reverting earlier changes.',
+      tone: hasShortfall ? 'risk' : 'ok',
+      showsShortfall: hasShortfall,
+      items,
+    };
+  }
+
   return {
-    text: formatCancelSummary({
-      lostMinutes: affected.lostMinutes,
-      recoveredMinutes: affected.recoveredMinutes,
-      shortfallMinutes: affected.shortfallMinutes,
-    }),
-    tone: affected.shortfallMinutes > 0 ? 'risk' : 'ok',
-    showsShortfall: affected.shortfallMinutes > 0,
+    text: `${items.length} tasks affected by cancelling ${cancelledSlot ? formatSlotHeading(cancelledSlot.label) : 'this slot'}:`,
+    note: 'Restore reopens this slot without reverting earlier changes.',
+    tone: hasShortfall ? 'risk' : 'ok',
+    showsShortfall: hasShortfall,
+    items,
   };
 }

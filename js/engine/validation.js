@@ -52,6 +52,16 @@ export function validateTaskInput(input) {
         code: 'INVALID_MINIMUM_SESSION',
         message: 'Minimum session for flexible tasks must be a positive whole number.',
       });
+    } else if (
+      isWholeMinute(input.remainingMinutes) &&
+      input.remainingMinutes > 0 &&
+      input.remainingMinutes < input.minimumSession
+    ) {
+      errors.push({
+        code: 'REMAINING_BELOW_MINIMUM',
+        message:
+          'Remaining minutes cannot be smaller than minimum session. Lower the minimum session or cancel.',
+      });
     }
   }
 
@@ -138,9 +148,32 @@ export function validateSchedule(state, referenceNow) {
     }
   }
 
+  const slotReservationIds = new Set();
+  for (const slot of state.slots) {
+    if (slot.reservationId !== null) {
+      if (slot.status === 'cancelled') {
+        errors.push({
+          code: 'CANCELLED_SLOT_LOCKED',
+          message: `Cancelled slot ${slot.id} must not hold reservation lock ${slot.reservationId}.`,
+        });
+      }
+      if (slotReservationIds.has(slot.reservationId)) {
+        errors.push({
+          code: 'DUPLICATE_RESERVATION_ID',
+          message: `Duplicate reservation ID ${slot.reservationId} across slots.`,
+        });
+      } else {
+        slotReservationIds.add(slot.reservationId);
+      }
+    }
+  }
+
   const scheduledByTask = {};
+  const sessionCountByTask = {};
+  const manualSessionsBySlot = new Map();
   for (const task of state.tasks) {
     scheduledByTask[task.id] = 0;
+    sessionCountByTask[task.id] = 0;
   }
 
   const sessions = [...state.sessions].sort(
@@ -191,6 +224,12 @@ export function validateSchedule(state, referenceNow) {
           message: `Session ${session.id} conflicts with locked reservation ${slot.reservationId}.`,
         });
       }
+      if (slot.reservedTaskId !== session.taskId) {
+        errors.push({
+          code: 'RESERVATION_TASK_MISMATCH',
+          message: `Session ${session.id} task ${session.taskId} does not match slot lock task ${slot.reservedTaskId}.`,
+        });
+      }
     } else if (session.allocationType === 'manual' || session.reservationId !== null) {
       errors.push({
         code: 'ORPHAN_RESERVATION',
@@ -198,8 +237,21 @@ export function validateSchedule(state, referenceNow) {
       });
     }
 
+    if (session.allocationType === 'manual' || session.reservationId !== null) {
+      if (!manualSessionsBySlot.has(slot.id)) {
+        manualSessionsBySlot.set(slot.id, []);
+      }
+      manualSessionsBySlot.get(slot.id).push(session);
+    }
+
     const duration = session.end - session.start;
     if (task.type === 'flexible') {
+      if (session.allocationType === 'manual' || session.reservationId !== null) {
+        errors.push({
+          code: 'FLEXIBLE_MANUAL_LOCK',
+          message: `Flexible task ${task.name} must not hold manual reservation locks.`,
+        });
+      }
       if (duration < task.minimumSession) {
         errors.push({
           code: 'BELOW_MINIMUM',
@@ -222,11 +274,38 @@ export function validateSchedule(state, referenceNow) {
     }
 
     scheduledByTask[task.id] += duration;
+    sessionCountByTask[task.id] += 1;
+  }
+
+  for (const slot of activeSlots) {
+    if (slot.reservationId === null) continue;
+    const reservedTask = slot.reservedTaskId ? taskMap.get(slot.reservedTaskId) : null;
+    if (!reservedTask || reservedTask.type !== 'single') {
+      errors.push({
+        code: 'RESERVATION_TASK_MISMATCH',
+        message: `Slot ${slot.id} lock ${slot.reservationId} must reference an existing single-session task.`,
+      });
+    }
+    const matchingManual = (manualSessionsBySlot.get(slot.id) ?? []).filter(
+      (s) => s.reservationId === slot.reservationId && s.taskId === slot.reservedTaskId
+    );
+    if (matchingManual.length !== 1) {
+      errors.push({
+        code: 'ORPHAN_SLOT_LOCK',
+        message: `Slot ${slot.id} reservation lock ${slot.reservationId} must have exactly one matching manual session.`,
+      });
+    }
   }
 
   const shortfalls = {};
   for (const task of state.tasks) {
     const scheduled = scheduledByTask[task.id];
+    if (task.type === 'single' && sessionCountByTask[task.id] > 1) {
+      errors.push({
+        code: 'SINGLE_MULTIPLE_SESSIONS',
+        message: `Single-session task ${task.name} must have at most one scheduled session.`,
+      });
+    }
     if (task.remainingMinutes === 0 && scheduled > 0) {
       errors.push({
         code: 'ZERO_REMAINING_SCHEDULED',

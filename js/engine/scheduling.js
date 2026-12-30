@@ -61,10 +61,65 @@ export function mergeSessions(sessions) {
   return merged.sort((a, b) => a.start - b.start || a.end - b.end || a.slotId.localeCompare(b.slotId));
 }
 
+export function getBlockedIntervals(state, referenceNow) {
+  const blocked = [];
+  for (const slot of state.slots) {
+    if (
+      slot.status !== 'active' ||
+      slot.reservationId !== null ||
+      slot.reservationNeedsReview !== true
+    ) {
+      continue;
+    }
+    const window = getEffectiveSlotWindow(slot, referenceNow);
+    if (!window) continue;
+    blocked.push({
+      slotId: slot.id,
+      start: window.start,
+      end: window.end,
+      taskId: slot.reservedTaskId ?? null,
+      reason: 'reservation-review',
+    });
+  }
+  return blocked.sort((a, b) => a.start - b.start || a.end - b.end || a.slotId.localeCompare(b.slotId));
+}
+
+export function getReservationReviewItems(state, referenceNow) {
+  const taskMap = new Map(state.tasks.map((t) => [t.id, t]));
+  const items = [];
+  for (const slot of state.slots) {
+    if (!slot.reservationNeedsReview || !slot.reservedTaskId) continue;
+    const task = taskMap.get(slot.reservedTaskId);
+    if (!task || task.type !== 'single' || task.remainingMinutes <= 0) continue;
+    const isInProgress =
+      slot.status === 'active' &&
+      Number.isInteger(referenceNow) &&
+      slot.start < referenceNow &&
+      slot.end > referenceNow;
+    items.push({
+      slotId: slot.id,
+      slotLabel: slot.label,
+      start: slot.start,
+      end: slot.end,
+      taskId: task.id,
+      taskName: task.name,
+      remainingMinutes: task.remainingMinutes,
+      reason: slot.status === 'cancelled' ? 'cancelled' : 'elapsed',
+      isInProgress,
+    });
+  }
+  return items.sort((a, b) => a.start - b.start || a.slotId.localeCompare(b.slotId));
+}
+
 export function computeFreeGaps(state, referenceNow) {
   const gaps = [];
   const activeUnlockedSlots = state.slots
-    .filter((s) => s.status === 'active' && s.reservationId === null)
+    .filter(
+      (s) =>
+        s.status === 'active' &&
+        s.reservationId === null &&
+        s.reservationNeedsReview !== true
+    )
     .sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id));
 
   for (const slot of activeUnlockedSlots) {
@@ -96,12 +151,28 @@ export function computeFreeGaps(state, referenceNow) {
   return gaps.sort((a, b) => a.start - b.start || a.end - b.end || a.slotId.localeCompare(b.slotId));
 }
 
-function clipPastAutomaticSessions(state, referenceNow) {
+export function normalizeTimeInState(state, referenceNow) {
   const taskMap = new Map(state.tasks.map((t) => [t.id, t]));
+  const slotMap = new Map(state.slots.map((s) => [s.id, s]));
   const kept = [];
 
   for (const session of state.sessions) {
-    if (session.allocationType !== 'automatic' || session.start >= referenceNow) {
+    const isManual = session.allocationType === 'manual' || session.reservationId !== null;
+    if (isManual) {
+      if (!Number.isInteger(referenceNow) || session.start >= referenceNow) {
+        kept.push(session);
+        continue;
+      }
+      const slot = slotMap.get(session.slotId);
+      if (slot) {
+        slot.reservationId = null;
+        slot.reservedTaskId = session.taskId;
+        slot.reservationNeedsReview = true;
+      }
+      continue;
+    }
+
+    if (!Number.isInteger(referenceNow) || session.start >= referenceNow) {
       kept.push(session);
       continue;
     }
@@ -109,13 +180,36 @@ function clipPastAutomaticSessions(state, referenceNow) {
       continue;
     }
     const nextStart = referenceNow;
+    const baseFragments = Array.isArray(session.fragments) ? session.fragments : [];
+    const clippedFragments = baseFragments
+      .filter((f) => f.end > nextStart)
+      .map((f) => ({ ...f, start: Math.max(f.start, nextStart) }));
     kept.push({
       ...session,
       start: nextStart,
-      fragments: session.fragments
-        .filter((f) => f.end > nextStart)
-        .map((f) => ({ ...f, start: Math.max(f.start, nextStart) })),
+      fragments:
+        clippedFragments.length > 0
+          ? clippedFragments
+          : [{ start: nextStart, end: session.end, origin: 'initial' }],
     });
+  }
+
+  for (const slot of state.slots) {
+    if (slot.status === 'cancelled' && slot.reservationId !== null) {
+      slot.reservationId = null;
+      if (slot.reservedTaskId) {
+        slot.reservationNeedsReview = true;
+      }
+    }
+    if (slot.reservationNeedsReview === true) {
+      const task = slot.reservedTaskId ? taskMap.get(slot.reservedTaskId) : null;
+      if (!task || task.type !== 'single' || task.remainingMinutes <= 0) {
+        slot.reservationNeedsReview = false;
+        if (slot.reservationId === null) {
+          slot.reservedTaskId = null;
+        }
+      }
+    }
   }
 
   const merged = mergeSessions(kept);
@@ -128,6 +222,8 @@ function clipPastAutomaticSessions(state, referenceNow) {
     }
     return true;
   });
+
+  return state;
 }
 
 function getTaskScheduledMinutes(state, taskId) {
@@ -181,7 +277,14 @@ export function fillIntervalForTask(state, taskId, slotId, windowStart, windowEn
   if (!task || task.type !== 'flexible' || task.remainingMinutes <= 0) return 0;
 
   const slot = state.slots.find((s) => s.id === slotId);
-  if (!slot || slot.status !== 'active' || slot.reservationId !== null) return 0;
+  if (
+    !slot ||
+    slot.status !== 'active' ||
+    slot.reservationId !== null ||
+    slot.reservationNeedsReview === true
+  ) {
+    return 0;
+  }
 
   const effective = getEffectiveSlotWindow(slot, referenceNow);
   if (!effective) return 0;
@@ -226,7 +329,7 @@ export function fillIntervalForTask(state, taskId, slotId, windowStart, windowEn
 }
 
 export function fillShortfalls(state, referenceNow) {
-  clipPastAutomaticSessions(state, referenceNow);
+  normalizeTimeInState(state, referenceNow);
   state.sessions = mergeSessions(state.sessions);
 
   const flexibleTasks = state.tasks
@@ -306,20 +409,31 @@ export function computeScheduleDiff(beforeState, afterState, cancelledSlotId = n
     const beforeMinutes = beforeForTask.reduce((sum, s) => sum + (s.end - s.start), 0);
     const afterMinutes = afterForTask.reduce((sum, s) => sum + (s.end - s.start), 0);
 
-    let overlapMinutes = 0;
-    for (const bs of beforeForTask) {
-      for (const as of afterForTask) {
-        if (bs.slotId !== as.slotId) continue;
-        const oStart = Math.max(bs.start, as.start);
-        const oEnd = Math.min(bs.end, as.end);
-        if (oEnd > oStart) {
-          overlapMinutes += oEnd - oStart;
+    let lostMinutes = 0;
+    let recoveredMinutes = 0;
+
+    if (cancelledSlotId !== null) {
+      lostMinutes = beforeForTask
+        .filter((s) => s.slotId === cancelledSlotId)
+        .reduce((sum, s) => sum + (s.end - s.start), 0);
+      const rawRecovered = afterMinutes - (beforeMinutes - lostMinutes);
+      recoveredMinutes = Math.max(0, Math.min(lostMinutes, rawRecovered));
+    } else {
+      let overlapMinutes = 0;
+      for (const bs of beforeForTask) {
+        for (const as of afterForTask) {
+          if (bs.slotId !== as.slotId) continue;
+          const oStart = Math.max(bs.start, as.start);
+          const oEnd = Math.min(bs.end, as.end);
+          if (oEnd > oStart) {
+            overlapMinutes += oEnd - oStart;
+          }
         }
       }
+      lostMinutes = beforeMinutes - overlapMinutes;
+      recoveredMinutes = afterMinutes - overlapMinutes;
     }
 
-    const lostMinutes = beforeMinutes - overlapMinutes;
-    const recoveredMinutes = afterMinutes - overlapMinutes;
     const shortfallMinutes = Math.max(0, remaining - afterMinutes);
 
     byTask[taskId] = {
@@ -402,12 +516,14 @@ export function removeSlotSessions(state, slotId) {
   slot.status = 'cancelled';
   if (slot.reservationId !== null) {
     slot.reservationNeedsReview = true;
+    slot.reservationId = null;
   }
   state.sessions = state.sessions.filter((s) => s.slotId !== slotId);
   return state;
 }
 
 export function cancelSlotInState(state, slotId, referenceNow) {
+  normalizeTimeInState(state, referenceNow);
   const before = cloneState(state);
   removeSlotSessions(state, slotId);
   fillShortfalls(state, referenceNow);
@@ -416,18 +532,21 @@ export function cancelSlotInState(state, slotId, referenceNow) {
 }
 
 export function editTaskInState(state, taskId, patch, referenceNow) {
+  normalizeTimeInState(state, referenceNow);
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task) {
     throw new Error(`Task not found: ${taskId}`);
   }
 
+  const previousType = task.type;
+  const nextType = patch.type !== undefined ? patch.type : task.type;
   const candidate = {
     name: patch.name !== undefined ? String(patch.name).trim() : task.name,
     due: patch.due !== undefined ? patch.due : task.due,
     remainingMinutes: patch.remainingMinutes !== undefined ? patch.remainingMinutes : task.remainingMinutes,
-    type: patch.type !== undefined ? patch.type : task.type,
+    type: nextType,
     minimumSession:
-      (patch.type !== undefined ? patch.type : task.type) === 'flexible'
+      nextType === 'flexible'
         ? patch.minimumSession !== undefined
           ? patch.minimumSession
           : task.minimumSession ?? 15
@@ -443,11 +562,50 @@ export function editTaskInState(state, taskId, patch, referenceNow) {
   const before = cloneState(state);
   Object.assign(task, candidate);
 
-  if (task.type === 'flexible') {
+  if (previousType === 'single' && task.type === 'flexible') {
+    const removedResIds = new Set(
+      state.sessions
+        .filter((s) => s.taskId === task.id && s.reservationId !== null)
+        .map((s) => s.reservationId)
+    );
+    state.sessions = state.sessions.filter((s) => s.taskId !== task.id);
+    for (const slot of state.slots) {
+      if (slot.reservedTaskId === task.id || (slot.reservationId && removedResIds.has(slot.reservationId))) {
+        slot.reservationId = null;
+        slot.reservedTaskId = null;
+        slot.reservationNeedsReview = false;
+      }
+    }
+  } else if (previousType === 'flexible' && task.type === 'single') {
+    state.sessions = state.sessions.filter((s) => s.taskId !== task.id);
+    task.minimumSession = null;
+    for (const slot of state.slots) {
+      if (slot.reservedTaskId === task.id) {
+        slot.reservationId = null;
+        slot.reservedTaskId = null;
+        slot.reservationNeedsReview = false;
+      }
+    }
+  } else if (task.type === 'flexible') {
+    for (const slot of state.slots) {
+      if (slot.reservedTaskId === task.id && slot.reservationId === null) {
+        slot.reservationNeedsReview = false;
+        slot.reservedTaskId = null;
+      }
+    }
     const updatedSessions = [];
     for (const session of state.sessions) {
-      if (session.taskId !== task.id || session.allocationType !== 'automatic') {
+      if (session.taskId !== task.id) {
         updatedSessions.push(session);
+        continue;
+      }
+      if (session.allocationType !== 'automatic' || session.reservationId !== null) {
+        const slot = state.slots.find((sl) => sl.id === session.slotId);
+        if (slot && slot.reservationId === session.reservationId) {
+          slot.reservationId = null;
+          slot.reservedTaskId = null;
+          slot.reservationNeedsReview = false;
+        }
         continue;
       }
       if (task.remainingMinutes === 0 || session.start >= task.due) {
@@ -495,27 +653,40 @@ export function editTaskInState(state, taskId, patch, referenceNow) {
       return session.end - session.start >= task.minimumSession;
     });
   } else {
-    const manualSessions = state.sessions.filter(
-      (s) => s.taskId === task.id && s.allocationType === 'manual'
-    );
-    const dropIds = new Set();
-    for (const session of manualSessions) {
-      const duration = session.end - session.start;
-      const invalid =
-        task.remainingMinutes === 0 ||
-        duration !== task.remainingMinutes ||
-        session.end > task.due;
-      if (invalid) {
-        dropIds.add(session.id);
-        const slot = state.slots.find((sl) => sl.id === session.slotId);
-        if (slot && slot.reservationId === session.reservationId) {
+    if (task.remainingMinutes === 0) {
+      for (const slot of state.slots) {
+        if (slot.reservedTaskId === task.id) {
           slot.reservationId = null;
           slot.reservedTaskId = null;
-          slot.reservationNeedsReview = task.remainingMinutes > 0;
+          slot.reservationNeedsReview = false;
         }
       }
+      state.sessions = state.sessions.filter((s) => s.taskId !== task.id);
+    } else {
+      const manualSessions = state.sessions.filter(
+        (s) => s.taskId === task.id && s.allocationType === 'manual'
+      );
+      const dropIds = new Set();
+      for (const session of manualSessions) {
+        const duration = session.end - session.start;
+        const invalid =
+          duration !== task.remainingMinutes ||
+          session.end > task.due ||
+          (Number.isInteger(referenceNow) && session.start < referenceNow);
+        if (invalid) {
+          dropIds.add(session.id);
+          const slot = state.slots.find((sl) => sl.id === session.slotId);
+          if (slot && slot.reservationId === session.reservationId) {
+            slot.reservationId = null;
+            slot.reservedTaskId = null;
+            slot.reservationNeedsReview = false;
+          }
+        }
+      }
+      state.sessions = state.sessions.filter(
+        (s) => !dropIds.has(s.id) && !(s.taskId === task.id && s.allocationType !== 'manual')
+      );
     }
-    state.sessions = state.sessions.filter((s) => !dropIds.has(s.id));
   }
 
   fillShortfalls(state, referenceNow);
@@ -524,6 +695,7 @@ export function editTaskInState(state, taskId, patch, referenceNow) {
 }
 
 export function reserveSingleSessionInState(state, taskId, slotId, referenceNow) {
+  normalizeTimeInState(state, referenceNow);
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task || task.type !== 'single') {
     return {
@@ -549,6 +721,31 @@ export function reserveSingleSessionInState(state, taskId, slotId, referenceNow)
     return {
       ok: false,
       errors: [{ code: 'SLOT_LOCKED', message: 'This slot is already reserved.' }],
+    };
+  }
+  if (slot.reservationNeedsReview === true && slot.reservedTaskId !== task.id) {
+    return {
+      ok: false,
+      errors: [
+        {
+          code: 'SLOT_NEEDS_REVIEW',
+          message: 'This slot has a pending reservation review. Clear review or choose another slot.',
+        },
+      ],
+    };
+  }
+  const hasExistingReservationForTask = state.sessions.some(
+    (s) => s.taskId === task.id && s.allocationType === 'manual'
+  );
+  if (hasExistingReservationForTask) {
+    return {
+      ok: false,
+      errors: [
+        {
+          code: 'TASK_ALREADY_RESERVED',
+          message: 'This single-session task already has a reserved slot.',
+        },
+      ],
     };
   }
   const hasSessions = state.sessions.some((s) => s.slotId === slot.id);
@@ -581,6 +778,13 @@ export function reserveSingleSessionInState(state, taskId, slotId, referenceNow)
     };
   }
 
+  for (const other of state.slots) {
+    if (other.id !== slot.id && other.reservedTaskId === task.id && other.reservationId === null) {
+      other.reservationNeedsReview = false;
+      other.reservedTaskId = null;
+    }
+  }
+
   const reservationId = nextEntityId(state, 'res');
   slot.reservationId = reservationId;
   slot.reservedTaskId = task.id;
@@ -600,4 +804,56 @@ export function reserveSingleSessionInState(state, taskId, slotId, referenceNow)
 
   state.sessions = mergeSessions([...state.sessions, session]);
   return { ok: true, reservationId, session, state };
+}
+
+export function computeCapacitySummary(state, referenceNow, validOptionsCount = 0) {
+  const working = cloneState(state);
+  normalizeTimeInState(working, referenceNow);
+  const validation = validateSchedule(working, referenceNow);
+
+  const activeTasks = working.tasks.filter((t) => t.remainingMinutes > 0);
+  const totalShortfall = activeTasks.reduce(
+    (sum, t) => sum + Math.max(0, validation.shortfalls[t.id] ?? 0),
+    0
+  );
+  const overdueTaskCount = activeTasks.filter(
+    (t) => Number.isInteger(referenceNow) && t.due <= referenceNow
+  ).length;
+  const upcomingTasks = activeTasks.filter(
+    (t) => !Number.isInteger(referenceNow) || t.due > referenceNow
+  );
+  const nearestDue =
+    upcomingTasks.length > 0 ? Math.min(...upcomingTasks.map((t) => t.due)) : null;
+
+  let freeMinutesBeforeNearestDue = null;
+  if (nearestDue !== null) {
+    const startBound = Number.isInteger(referenceNow) ? referenceNow : -Infinity;
+    const clipped = computeFreeGaps(working, referenceNow)
+      .map((g) => ({
+        start: Math.max(g.start, startBound),
+        end: Math.min(g.end, nearestDue),
+      }))
+      .filter((g) => g.end > g.start)
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+
+    const unioned = [];
+    for (const seg of clipped) {
+      const last = unioned[unioned.length - 1];
+      if (last && seg.start <= last.end) {
+        last.end = Math.max(last.end, seg.end);
+      } else {
+        unioned.push({ start: seg.start, end: seg.end });
+      }
+    }
+    freeMinutesBeforeNearestDue = unioned.reduce((sum, seg) => sum + (seg.end - seg.start), 0);
+  }
+
+  return {
+    totalShortfall,
+    freeMinutesBeforeNearestDue,
+    nearestDue,
+    overdueTaskCount,
+    validOptionsCount,
+    activeTaskCount: activeTasks.length,
+  };
 }

@@ -6,7 +6,8 @@ const CHECK_SCRIPT = `
   import { createDemoInitialState, DEMO_IDS } from './js/demo.js';
   import { DEMO_REFERENCE_NOW, formatDemoClockBanner, isoToEpochMin, wibToEpochMin } from './js/engine/time.js';
   import { validateSchedule } from './js/engine/validation.js';
-  import { addAvailability, addTask, applyOption, cancelSlot, resetDemo, switchMode } from './js/engine/transactions.js';
+  import { parseWibDateTime } from './js/ui/forms.js';
+  const { addAvailability, addTask, applyOption, cancelSlot, resetDemo, switchMode } = await import('./js/engine/transactions.js');
 
   const jan30 = isoToEpochMin('2027-01-30T12:00:00Z');
   const store = createAppStore({
@@ -40,6 +41,9 @@ const CHECK_SCRIPT = `
 
   resetDemo(store);
   const personalCountAfterReset = store.modes.personal.state.tasks.length;
+  const leap2028 = parseWibDateTime('2028-02-29', '17:00');
+  const expectedLeap2028 = wibToEpochMin(2028, 2, 29, 17, 0);
+  const invalid2027 = parseWibDateTime('2027-02-29', '17:00');
   process.stdout.write(JSON.stringify({
     banner,
     sequence: [s0, s1, s2],
@@ -47,6 +51,8 @@ const CHECK_SCRIPT = `
     pastSlotCode: pastSlot.code,
     personalTaskOk: personalTask.ok,
     personalCountAfterReset,
+    leapMatches: leap2028 === expectedLeap2028,
+    invalidRejected: invalid2027 === null,
   }));
 `;
 
@@ -65,6 +71,8 @@ describe('T01 · Simulated demo clock across UTC and WIB timezones', () => {
       assert.equal(result.pastSlotCode, 'SLOT_ENDED', `TZ=${tz}`);
       assert.equal(result.personalTaskOk, true, `TZ=${tz}`);
       assert.equal(result.personalCountAfterReset, 1, `TZ=${tz}`);
+      assert.equal(result.leapMatches, true, `TZ=${tz}`);
+      assert.equal(result.invalidRejected, true, `TZ=${tz}`);
     }
   });
 });

@@ -38,7 +38,7 @@ Select **Try an example** (loaded by default). The demo locks its reference cloc
 Steps:
 1. Inspect the initial schedule: Slot A (`Wed, Jan 13, 19:00–19:45`) holds Report 45 min, Slot B (`Thu, Jan 14, 15:00–15:30`) holds Report 15 min (`15:00–15:15`) plus 15 min free, Slot C (`Thu, Jan 14, 16:00–16:30`) holds Slides 30 min (automatic), and Slot D (`Fri, Jan 15, 14:00–14:30`) is free.
 2. Select **Cancel slot** on Slot A. Report drops 45 min, expands into the 15 min gap in Slot B as one merged session (`15:00–15:30`, `Extended · +15 min`), and reports `45 min lost · 15 min recovered · 30 min still needed.` Slides stays in Slot C.
-3. Select **Preview** on **Move Slides to Friday and recover 30 min for Report.** Slots C and D are highlighted with `If applied` labels and the explanation: `Friday is too late for Report, but Slides can finish at 14:30 before its 17:00 deadline.` The active schedule still shows Report 30 min short until you apply.
+3. Select **Preview** on **Move Slides to Friday and recover 30 min for Report.** A sticky preview bar shows the option title, `Active schedule unchanged`, `Report 30 → 0 min if applied`, `Slides Slot C → Slot D`, **Hide preview**, and **Apply**. Both Slots C and D display `If applied` labels and the day change (`Thu, Jan 14 → Fri, Jan 15`). The active schedule still shows Report 30 min short until you apply.
 4. Select **Apply**. Report becomes 30 min in B and 30 min in C (`0 min short`). Slides moves to D (`0 min short`). Report shortfall across the demo moves `0 → 30 → 0`.
 5. Select **Undo** to revert only the last Apply while keeping Slot A cancelled. A second Undo is disabled.
 6. Select **Restore slot** on Slot A to reopen Wednesday without restoring old snapshots or stale reservations. After Undo, Report fills 30 min in A (leaving 15 min free); after Apply, B+C and D stay intact and A opens empty.
@@ -73,10 +73,10 @@ Steps:
 ## Project Structure
 
 - `index.html`, `css/styles.css` - Semantic single-page shell and responsive light/dark editorial ledger styles
-- `js/state.js`, `js/demo.js`, `js/storage.js` - Isolated mode state models, fixed initial demo data, and versioned `localStorage` persistence for **My schedule**
-- `js/engine/` - Pure scheduling modules (`time.js`, `validation.js`, `scheduling.js`, `recovery.js`, `transactions.js`) including `editSlot`, `deleteSlot`, and `deleteTask`
-- `js/ui/` - DOM rendering (`schedule.js`), dialog validation (`forms.js`), and English message catalog (`messages.en.js`)
-- `tests/` - Shared test harness for both Node (`npm test`, 51 tests) and browser (`tests/runner.html`, 50 tests)
+- `js/state.js`, `js/demo.js`, `js/storage.js` - Isolated mode state models, fixed initial demo data, and strictly validated `localStorage` persistence (`schemaVersion: 1`) for **My schedule** with corruption preservation, quota/security error separation, and cross-tab conflict detection
+- `js/engine/` - Pure scheduling modules (`time.js`, `validation.js`, `scheduling.js`, `recovery.js`, `transactions.js`) including `normalizeTimeInState`, impact inspection, `computeCapacitySummary`, `editSlot`, `deleteSlot`, and `deleteTask`
+- `js/ui/` - DOM rendering (`schedule.js`), hardened dialog validation (`forms.js` with `Log 15m`, `Reopen`, explicit end dates, strict WIB date validation, two-step delete impact, and dirty-draft guards), and English message catalog (`messages.en.js`)
+- `tests/` - Shared test harness for both Node (`npm test`, 68 tests) and browser (`tests/runner.html`, 67 tests)
 - `evidence/` - Saved test runner output (`evidence/test-results/`) and verified screenshots (`evidence/screenshots/`)
 
 ## Credits and Disclosure

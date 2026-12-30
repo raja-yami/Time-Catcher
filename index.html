@@ -11,11 +11,22 @@
 
     <header class="site-header">
       <div class="header-inner">
-        <div class="brand-block">
-          <h1 class="brand-title">Time Catcher</h1>
-          <p class="brand-tagline">
-            Lost a study slot? See what slipped, why, and which safe single move restores your plan.
-          </p>
+        <div class="brand-row">
+          <div class="brand-block">
+            <h1 class="brand-title">Time Catcher</h1>
+            <p class="brand-tagline">
+              Lost a study slot? See what slipped, why, and which safe single move restores your plan.
+            </p>
+          </div>
+          <button
+            type="button"
+            id="btn-theme-toggle"
+            class="btn btn-quiet theme-toggle-mobile"
+            aria-pressed="false"
+            aria-label="Switch to dark theme"
+          >
+            Dark theme
+          </button>
         </div>
 
         <div class="header-controls">
@@ -25,6 +36,7 @@
               id="btn-mode-demo"
               class="mode-tab"
               aria-pressed="true"
+              data-focus-key="mode:demo"
             >
               Try an example
             </button>
@@ -33,6 +45,7 @@
               id="btn-mode-personal"
               class="mode-tab"
               aria-pressed="false"
+              data-focus-key="mode:personal"
             >
               My schedule
             </button>
@@ -40,10 +53,11 @@
 
           <button
             type="button"
-            id="btn-theme-toggle"
-            class="btn btn-quiet"
+            id="btn-theme-toggle-desktop"
+            class="btn btn-quiet theme-toggle-desktop"
             aria-pressed="false"
             aria-label="Switch to dark theme"
+            data-focus-key="theme:toggle"
           >
             Dark theme
           </button>
@@ -55,20 +69,34 @@
       <div class="action-bar-inner">
         <div class="clock-readout">
           <span class="clock-label" id="clock-banner">Demo · Mon, Jan 11, 2027 · 08:00 WIB</span>
-          <div id="shortfall-summary">
+          <div id="shortfall-summary" class="shortfall-summary">
             <span class="clock-meta" id="shortfall-strip">All estimated work fits.</span>
+            <details id="shortfall-details" class="shortfall-details" hidden>
+              <summary id="shortfall-details-summary" class="shortfall-details-summary">View short tasks</summary>
+              <ul id="shortfall-details-list" class="shortfall-details-list"></ul>
+            </details>
             <a id="recovery-link" class="recovery-link" href="#recovery-heading" hidden>
               View recovery options
             </a>
           </div>
-          <p class="personal-schedule-note" data-personal-schedule-note hidden></p>
+          <div id="capacity-strip" class="capacity-strip" aria-label="Capacity summary"></div>
         </div>
 
         <div class="action-group">
-          <button type="button" id="btn-add-availability" class="btn btn-secondary">
+          <button
+            type="button"
+            id="btn-add-availability"
+            class="btn btn-secondary"
+            data-focus-key="action:add-availability"
+          >
             Add availability
           </button>
-          <button type="button" id="btn-add-task" class="btn btn-secondary">
+          <button
+            type="button"
+            id="btn-add-task"
+            class="btn btn-secondary"
+            data-focus-key="action:add-task"
+          >
             Add task
           </button>
           <button
@@ -77,11 +105,17 @@
             class="btn btn-secondary"
             title="Undo last applied move"
             aria-label="Undo last applied move"
+            data-focus-key="action:undo"
             disabled
           >
             Undo
           </button>
-          <button type="button" id="btn-reset-demo" class="btn btn-text-quiet">
+          <button
+            type="button"
+            id="btn-reset-demo"
+            class="btn btn-text-quiet desktop-reset-btn"
+            data-focus-key="action:reset-demo"
+          >
             Reset demo
           </button>
         </div>
@@ -90,15 +124,33 @@
 
     <div class="feedback-wrap">
       <div
+        id="storage-alert-banner"
+        class="storage-alert-banner"
+        role="alert"
+        hidden
+      >
+        <p id="storage-alert-message" class="storage-alert-message"></p>
+        <div id="storage-alert-actions" class="storage-alert-actions"></div>
+      </div>
+
+      <div
         id="feedback-banner"
         class="feedback-banner"
         hidden
       >
-        <span id="feedback-message" role="status" aria-live="polite"></span>
+        <div id="feedback-message" role="status" aria-live="polite"></div>
       </div>
     </div>
 
     <main id="main-content" class="workspace">
+      <div
+        id="preview-bar"
+        class="preview-bar"
+        role="region"
+        aria-label="Active schedule preview"
+        hidden
+      ></div>
+
       <section
         id="schedule-panel"
         class="panel schedule-panel"
@@ -106,13 +158,14 @@
       >
         <div class="section-head">
           <div>
-            <h2 id="schedule-heading" class="section-title">Study slots</h2>
+            <h2 id="schedule-heading" class="section-title" tabindex="-1">Study slots</h2>
           </div>
           <span id="preview-indicator" class="state-chip chip-preview" hidden>
             If applied preview active
           </span>
         </div>
 
+        <div id="review-alerts" class="review-alerts" hidden></div>
         <div id="slots-list" class="slots-list"></div>
       </section>
 
@@ -139,8 +192,8 @@
         >
           <div class="section-head">
             <div>
-              <h2 id="tasks-heading" class="section-title">Tasks and deadlines</h2>
-              <p class="section-note">Compare remaining effort against scheduled time.</p>
+              <h2 id="tasks-heading" class="section-title" tabindex="-1">Tasks and deadlines</h2>
+              <p class="section-note">Compare scheduled time against remaining effort.</p>
             </div>
           </div>
 
@@ -151,9 +204,20 @@
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <p class="footer-note">
-          All times shown in WIB (UTC+07:00), 24-hour clock.
-        </p>
+        <div class="footer-text">
+          <p class="footer-note">
+            All times shown in WIB (UTC+07:00), 24-hour clock.
+          </p>
+          <p id="footer-storage-note" class="footer-note footer-storage-note" data-personal-schedule-note hidden></p>
+        </div>
+        <button
+          type="button"
+          id="btn-reset-demo-secondary"
+          class="btn btn-text-quiet mobile-reset-btn"
+          data-focus-key="action:reset-demo-mobile"
+        >
+          Reset demo
+        </button>
       </div>
     </footer>
 
@@ -182,35 +246,45 @@
           </button>
         </div>
 
-        <p id="availability-note" class="dialog-note">
-          Confirmed free slots immediately help fill shortfalls without shifting existing sessions.
-        </p>
+        <div class="dialog-body">
+          <p id="availability-note" class="dialog-note">
+            Confirmed free slots immediately help fill shortfalls without shifting existing sessions.
+          </p>
 
-        <p id="availability-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
-        <input id="avail-edit-id" name="editId" type="hidden" />
+          <p id="availability-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
+          <input id="avail-edit-id" name="editId" type="hidden" />
 
-        <div class="field">
-          <label for="avail-label">Slot label (optional)</label>
-          <input id="avail-label" name="label" type="text" placeholder="Optional (e.g. Wed evening)" />
-        </div>
-
-        <div class="field">
-          <label for="avail-date">Date (WIB)</label>
-          <input id="avail-date" name="date" type="date" required />
-        </div>
-
-        <div class="field-row">
           <div class="field">
-            <label for="avail-start">Start time (WIB)</label>
-            <input id="avail-start" name="startTime" type="time" required />
+            <label for="avail-label">Slot label (optional)</label>
+            <input id="avail-label" name="label" type="text" placeholder="Optional (e.g. Wed evening)" />
           </div>
-          <div class="field">
-            <label for="avail-end">End time (WIB)</label>
-            <input id="avail-end" name="endTime" type="time" required />
-          </div>
-        </div>
 
-        <p id="availability-error" class="form-error" role="alert" hidden></p>
+          <div class="field-row">
+            <div class="field">
+              <label for="avail-date">Start date (WIB)</label>
+              <input id="avail-date" name="date" type="date" required />
+            </div>
+            <div class="field">
+              <label for="avail-start">Start time (WIB)</label>
+              <input id="avail-start" name="startTime" type="time" required />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="avail-end-date">End date (WIB)</label>
+              <input id="avail-end-date" name="endDate" type="date" required />
+            </div>
+            <div class="field">
+              <label for="avail-end">End time (WIB)</label>
+              <input id="avail-end" name="endTime" type="time" required />
+            </div>
+          </div>
+
+          <p id="avail-datetime-preview" class="datetime-preview" aria-live="polite"></p>
+          <div id="avail-confirm-panel" class="inline-confirm-box" hidden></div>
+          <p id="availability-error" class="form-error" role="alert" hidden></p>
+        </div>
 
         <div class="dialog-actions">
           <button
@@ -251,79 +325,85 @@
           </button>
         </div>
 
-        <p id="task-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
-        <input id="task-edit-id" name="editId" type="hidden" />
+        <div class="dialog-body">
+          <p id="task-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
+          <input id="task-edit-id" name="editId" type="hidden" />
+          <input id="task-reopen-mode" name="reopenMode" type="hidden" value="false" />
 
-        <div class="field">
-          <label for="task-name">Task name</label>
-          <input id="task-name" name="name" type="text" placeholder="e.g. Lab Report" required />
-        </div>
-
-        <div class="field-row">
           <div class="field">
-            <label for="task-due-date">Deadline date (WIB)</label>
-            <input id="task-due-date" name="dueDate" type="date" required />
+            <label for="task-name">Task name</label>
+            <input id="task-name" name="name" type="text" placeholder="e.g. Lab Report" required />
           </div>
-          <div class="field">
-            <label for="task-due-time">Deadline time (WIB)</label>
-            <input id="task-due-time" name="dueTime" type="time" required />
-          </div>
-        </div>
 
-        <div class="field">
-          <span class="preset-label" id="duration-presets-label">Quick duration (min)</span>
-          <div class="preset-row" role="group" aria-labelledby="duration-presets-label">
-            <button type="button" class="preset-chip" data-duration-preset="15" aria-pressed="false">15</button>
-            <button type="button" class="preset-chip" data-duration-preset="30" aria-pressed="false">30</button>
-            <button type="button" class="preset-chip" data-duration-preset="45" aria-pressed="false">45</button>
-            <button type="button" class="preset-chip" data-duration-preset="60" aria-pressed="false">60</button>
-            <button type="button" class="preset-chip" data-duration-preset="90" aria-pressed="false">90</button>
+          <div class="field-row">
+            <div class="field">
+              <label for="task-due-date">Deadline date (WIB)</label>
+              <input id="task-due-date" name="dueDate" type="date" required />
+            </div>
+            <div class="field">
+              <label for="task-due-time">Deadline time (WIB)</label>
+              <input id="task-due-time" name="dueTime" type="time" required />
+            </div>
           </div>
-        </div>
 
-        <div class="field-row">
-          <div class="field">
-            <label for="task-remaining">Remaining minutes</label>
-            <input
-              id="task-remaining"
-              name="remainingMinutes"
-              type="text"
-              inputmode="numeric"
-              placeholder="e.g. 60"
-              required
-            />
-          </div>
-          <div class="field">
-            <label for="task-priority">Priority</label>
-            <select id="task-priority" name="priority">
-              <option value="high">High</option>
-              <option value="medium" selected>Medium</option>
-              <option value="low">Low</option>
-            </select>
-          </div>
-        </div>
+          <p id="task-datetime-preview" class="datetime-preview" aria-live="polite"></p>
 
-        <div class="field-row">
           <div class="field">
-            <label for="task-type">Session type</label>
-            <select id="task-type" name="type">
-              <option value="flexible" selected>Flexible</option>
-              <option value="single">Single session</option>
-            </select>
+            <span class="preset-label" id="duration-presets-label">Quick duration (min)</span>
+            <div class="preset-row" role="group" aria-labelledby="duration-presets-label">
+              <button type="button" class="preset-chip" data-duration-preset="15" aria-pressed="false">15</button>
+              <button type="button" class="preset-chip" data-duration-preset="30" aria-pressed="false">30</button>
+              <button type="button" class="preset-chip" data-duration-preset="45" aria-pressed="false">45</button>
+              <button type="button" class="preset-chip" data-duration-preset="60" aria-pressed="false">60</button>
+              <button type="button" class="preset-chip" data-duration-preset="90" aria-pressed="false">90</button>
+            </div>
           </div>
-          <div class="field" id="task-min-wrap">
-            <label for="task-minimum">Minimum session (min)</label>
-            <input
-              id="task-minimum"
-              name="minimumSession"
-              type="text"
-              inputmode="numeric"
-              placeholder="e.g. 15"
-            />
-          </div>
-        </div>
 
-        <p id="task-error" class="form-error" role="alert" hidden></p>
+          <div class="field-row">
+            <div class="field">
+              <label for="task-remaining">Remaining minutes</label>
+              <input
+                id="task-remaining"
+                name="remainingMinutes"
+                type="text"
+                inputmode="numeric"
+                placeholder="e.g. 60"
+                required
+              />
+            </div>
+            <div class="field">
+              <label for="task-priority">Priority</label>
+              <select id="task-priority" name="priority">
+                <option value="high">High</option>
+                <option value="medium" selected>Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="task-type">Session type</label>
+              <select id="task-type" name="type">
+                <option value="flexible" selected>Flexible</option>
+                <option value="single">Single session</option>
+              </select>
+            </div>
+            <div class="field" id="task-min-wrap">
+              <label for="task-minimum">Minimum session (min)</label>
+              <input
+                id="task-minimum"
+                name="minimumSession"
+                type="text"
+                inputmode="numeric"
+                placeholder="e.g. 15"
+              />
+            </div>
+          </div>
+
+          <div id="task-confirm-panel" class="inline-confirm-box" hidden></div>
+          <p id="task-error" class="form-error" role="alert" hidden></p>
+        </div>
 
         <div class="dialog-actions">
           <button
@@ -364,28 +444,40 @@
           </button>
         </div>
 
-        <p id="reserve-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
-        <input id="reserve-task-id" name="taskId" type="hidden" />
-        <p id="reserve-guidance" class="dialog-note"></p>
+        <div class="dialog-body">
+          <p id="reserve-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
+          <input id="reserve-task-id" name="taskId" type="hidden" />
+          <p id="reserve-guidance" class="dialog-note"></p>
 
-        <div class="field" id="reserve-select-wrap">
-          <label for="reserve-slot-select">Choose an active empty slot</label>
-          <select id="reserve-slot-select" name="slotId"></select>
+          <div class="field" id="reserve-select-wrap">
+            <label for="reserve-slot-select">Choose an active empty slot</label>
+            <select id="reserve-slot-select" name="slotId"></select>
+          </div>
+
+          <p id="reserve-error" class="form-error" role="alert" hidden></p>
         </div>
-
-        <p id="reserve-error" class="form-error" role="alert" hidden></p>
 
         <div class="dialog-actions">
           <button
             type="button"
-            class="btn btn-quiet"
-            data-close-dialog="reserve-dialog"
+            id="reserve-create-slot-btn"
+            class="btn btn-secondary"
+            hidden
           >
-            Cancel
+            Create matching slot
           </button>
-          <button type="submit" id="reserve-submit-btn" class="btn btn-primary">
-            Reserve slot
-          </button>
+          <div class="dialog-actions-end">
+            <button
+              type="button"
+              class="btn btn-quiet"
+              data-close-dialog="reserve-dialog"
+            >
+              Cancel
+            </button>
+            <button type="submit" id="reserve-submit-btn" class="btn btn-primary">
+              Reserve slot
+            </button>
+          </div>
         </div>
       </form>
     </dialog>

@@ -146,3 +146,51 @@ describe('A16 · Deduplication, deterministic sorting, and 2-option cap', () => 
     assert.deepEqual(ranked.map((o) => o.expectedScheduleSignature), ['sig-a', 'sig-b']);
   });
 });
+
+describe('Q2b · Recovery options remain available when another slot has a past manual session', () => {
+  test('normalizes elapsed manual lock without throwing SESSION_IN_PAST and preserves independent recovery option', () => {
+    const refNow = wibToEpochMin(2027, 1, 14, 15, 0);
+    const base = createDemoInitialState();
+    cancelSlotInState(base, DEMO_IDS.SLOT_A, DEMO_REFERENCE_NOW);
+    const pastStart = wibToEpochMin(2027, 1, 12, 10, 0);
+    base.tasks.push(
+      createTask({
+        id: 't-past-single',
+        name: 'Past Drill',
+        due: wibToEpochMin(2027, 1, 15, 18, 0),
+        remainingMinutes: 30,
+        type: 'single',
+        priority: 'high',
+        order: 3,
+      })
+    );
+    base.slots.push(
+      createSlot({
+        id: 'slot-past',
+        label: 'Past',
+        start: pastStart,
+        end: pastStart + 30,
+        status: 'active',
+        reservationId: 'res-past',
+        reservedTaskId: 't-past-single',
+      })
+    );
+    base.sessions.push(
+      createSession({
+        id: 'sess-past',
+        taskId: 't-past-single',
+        slotId: 'slot-past',
+        start: pastStart,
+        end: pastStart + 30,
+        allocationType: 'manual',
+        reservationId: 'res-past',
+        allocationStatus: 'scheduled',
+      })
+    );
+
+    const options = findRecoveryOptions(base, refNow);
+    assert.equal(options.length, 1);
+    assert.equal(options[0].fromSlotId, DEMO_IDS.SLOT_C);
+    assert.equal(options[0].toSlotId, DEMO_IDS.SLOT_D);
+  });
+});
