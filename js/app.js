@@ -31,6 +31,7 @@ import { bindDialogs } from './ui/forms.js';
 import {
   buildCancelFeedback,
   focusSlotAction,
+  focusTaskAction,
   renderScheduleView,
 } from './ui/schedule.js';
 
@@ -170,7 +171,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
           const viewHeight = rootDocument.defaultView?.innerHeight ?? 0;
           if (viewHeight > 0 && (rect.top < 0 || rect.bottom > viewHeight)) {
             const reduced = rootDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-            sourceEl.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+            sourceEl.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
           }
         }
       }
@@ -257,11 +258,15 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
         feedback =
           nextRemaining === 0
             ? { text: `Marked ${task.name} done.`, tone: 'ok' }
-            : { text: `${task.name}: ${nextRemaining} min remaining.`, tone: 'ok' };
+            : {
+                text: `${task.name}: ${nextRemaining} min remaining. Use Edit task to adjust.`,
+                tone: 'ok',
+              };
       } else {
         feedback = { text: res.message, tone: 'risk' };
       }
       render();
+      if (res.ok) focusTaskAction(rootDocument, taskId, 'log-15');
     },
     onMarkTaskDone(taskId) {
       const task = store.modes[store.activeMode].state.tasks.find((t) => t.id === taskId);
@@ -274,6 +279,7 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
         feedback = { text: res.message, tone: 'risk' };
       }
       render();
+      if (res.ok) focusTaskAction(rootDocument, taskId, 'mark-done');
     },
     onSubmitReserve(taskId, slotId) {
       const res = reserveSingleSession(store, taskId, slotId, getNow());

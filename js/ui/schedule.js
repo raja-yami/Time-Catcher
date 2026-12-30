@@ -101,27 +101,41 @@ function renderSessionLine(doc, state, session, options = {}) {
   if (isLeaving) {
     tags.appendChild(makeChip(doc, 'Moving out', 'chip-preview'));
   }
-  if (isProjected) {
-    tags.appendChild(makeChip(doc, DIFF_LABELS.IF_APPLIED, 'chip-preview'));
-  }
 
   const change = findSessionDiff(diff, session);
-  if (change && !isLeaving) {
+  if (isProjected) {
+    if (change && !isLeaving) {
+      if (change.type === 'Extended') {
+        tags.appendChild(
+          makeChip(
+            doc,
+            `${DIFF_LABELS.IF_APPLIED} · ${formatExtendedLabel(change.deltaMinutes)}`,
+            'chip-preview'
+          )
+        );
+      } else if (change.type === 'Moved') {
+        const fromText = sourceLabel ? `${DIFF_LABELS.MOVED} from ${sourceLabel}` : DIFF_LABELS.MOVED;
+        tags.appendChild(
+          makeChip(doc, `${DIFF_LABELS.IF_APPLIED} · ${fromText}`, 'chip-moved')
+        );
+      } else if (change.type === 'Added') {
+        tags.appendChild(
+          makeChip(doc, `${DIFF_LABELS.IF_APPLIED} · ${DIFF_LABELS.ADDED}`, 'chip-preview')
+        );
+      } else {
+        tags.appendChild(makeChip(doc, DIFF_LABELS.IF_APPLIED, 'chip-preview'));
+      }
+    } else {
+      tags.appendChild(makeChip(doc, DIFF_LABELS.IF_APPLIED, 'chip-preview'));
+    }
+  } else if (change && !isLeaving) {
     if (change.type === 'Extended') {
-      tags.appendChild(
-        makeChip(
-          doc,
-          formatExtendedLabel(change.deltaMinutes),
-          isProjected ? 'chip-preview' : 'chip-extended'
-        )
-      );
+      tags.appendChild(makeChip(doc, formatExtendedLabel(change.deltaMinutes), 'chip-extended'));
     } else if (change.type === 'Moved') {
       const fromText = sourceLabel ? `${DIFF_LABELS.MOVED} from ${sourceLabel}` : DIFF_LABELS.MOVED;
       tags.appendChild(makeChip(doc, fromText, 'chip-moved'));
     } else if (change.type === 'Added') {
-      tags.appendChild(
-        makeChip(doc, DIFF_LABELS.ADDED, isProjected ? 'chip-preview' : 'chip-added')
-      );
+      tags.appendChild(makeChip(doc, DIFF_LABELS.ADDED, 'chip-added'));
     }
   }
 
@@ -160,6 +174,17 @@ export function focusSlotAction(doc, slotId) {
 
 export function focusRestoreSlot(doc, slotId) {
   focusSlotAction(doc, slotId);
+}
+
+export function focusTaskAction(doc, taskId, action) {
+  const selectorId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(taskId)
+    : taskId;
+  const target =
+    doc.querySelector(`#tasks-list [data-task-id="${selectorId}"] [data-task-action="${action}"]`) ??
+    doc.querySelector('#tasks-list .completed-summary') ??
+    doc.getElementById('btn-add-task');
+  if (target && typeof target.focus === 'function') target.focus();
 }
 
 export function renderScheduleView(doc, context, handlers) {
@@ -207,7 +232,7 @@ export function renderScheduleView(doc, context, handlers) {
   const atRiskTasks = state.tasks.filter((t) => (validation.shortfalls[t.id] ?? 0) > 0);
 
   if (state.tasks.length === 0) {
-    shortfallStrip.textContent = MESSAGES.NO_TASKS;
+    shortfallStrip.textContent = 'No tasks scheduled yet.';
     shortfallStrip.className = 'clock-meta';
   } else if (totalShortfall > 0) {
     const atRisk = atRiskTasks.map((t) => `${t.name}: ${validation.shortfalls[t.id]} min needed`);
@@ -222,16 +247,16 @@ export function renderScheduleView(doc, context, handlers) {
   btnUndo.disabled = !undoAvailable;
 
   const btnAddTask = doc.getElementById('btn-add-task');
-  if (btnAddTask) {
-    btnAddTask.className = state.tasks.length === 0 ? 'btn btn-primary' : 'btn btn-secondary';
-  }
-
   const btnAddAvailability = doc.getElementById('btn-add-availability');
-  if (btnAddAvailability) {
-    btnAddAvailability.className =
-      state.tasks.length > 0 && totalShortfall > 0 && options.length === 0
-        ? 'btn btn-primary'
-        : 'btn btn-secondary';
+  if (options.length > 0) {
+    if (btnAddTask) btnAddTask.className = 'btn btn-secondary';
+    if (btnAddAvailability) btnAddAvailability.className = 'btn btn-secondary';
+  } else if (state.tasks.length === 0 || totalShortfall === 0) {
+    if (btnAddTask) btnAddTask.className = 'btn btn-primary';
+    if (btnAddAvailability) btnAddAvailability.className = 'btn btn-secondary';
+  } else {
+    if (btnAddTask) btnAddTask.className = 'btn btn-secondary';
+    if (btnAddAvailability) btnAddAvailability.className = 'btn btn-primary';
   }
 
   const btnReset = doc.getElementById('btn-reset-demo');
@@ -380,7 +405,7 @@ function renderSlots(doc, mode, state, preview, effectiveNow, handlers) {
     const actionBtn = el(
       doc,
       'button',
-      slot.status === 'active' ? 'btn btn-danger-outline' : 'btn btn-secondary',
+      slot.status === 'active' ? 'btn btn-cancel-slot' : 'btn btn-secondary',
       slot.status === 'active' ? ACTION_LABELS.CANCEL_SLOT : ACTION_LABELS.RESTORE_SLOT
     );
     actionBtn.type = 'button';
@@ -514,7 +539,9 @@ function renderRecovery(doc, state, preview, options, totalShortfall, handlers) 
 
   if (state.tasks.length === 0) {
     const empty = el(doc, 'div', 'empty-state');
-    empty.appendChild(el(doc, 'p', '', MESSAGES.NO_TASKS));
+    empty.appendChild(
+      el(doc, 'p', 'empty-detail', 'Recovery options appear here if a cancelled slot leaves a task short.')
+    );
     container.appendChild(empty);
     return;
   }
@@ -636,16 +663,26 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
   );
   top.appendChild(info);
 
+  const topActions = el(doc, 'div', 'task-top-actions');
   if (shortfall > 0) {
-    top.appendChild(makeChip(doc, `${shortfall} min short`, 'chip-risk'));
+    topActions.appendChild(makeChip(doc, `${shortfall} min short`, 'chip-risk'));
   } else {
-    top.appendChild(makeChip(doc, '0 min short', 'chip-ok'));
+    topActions.appendChild(el(doc, 'span', 'task-status-ok', 'On track'));
   }
+
+  const editBtn = el(doc, 'button', 'btn btn-text-quiet', ACTION_LABELS.EDIT_TASK);
+  editBtn.type = 'button';
+  editBtn.setAttribute('aria-label', `${ACTION_LABELS.EDIT_TASK} ${task.name}`);
+  editBtn.addEventListener('click', (e) => handlers.onOpenEditTask(task.id, e.currentTarget));
+  topActions.appendChild(editBtn);
+
+  top.appendChild(topActions);
   row.appendChild(top);
 
   const numbers = el(doc, 'div', 'task-numbers');
-  numbers.appendChild(el(doc, 'span', '', `Remaining: ${task.remainingMinutes} min`));
-  numbers.appendChild(el(doc, 'span', '', `Scheduled: ${scheduled} min`));
+  numbers.appendChild(
+    el(doc, 'span', '', `${scheduled} min scheduled · ${task.remainingMinutes} min remaining`)
+  );
   if (preview && preview.shortfallsAfter[task.id] !== undefined) {
     numbers.appendChild(
       makeChip(
@@ -657,29 +694,26 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
   }
   row.appendChild(numbers);
 
-  const explanationText =
-    task.type === 'single' && shortfall > 0
-      ? formatSingleSessionMessage(task.remainingMinutes)
-      : explainTaskShortfall({
-          task,
-          state,
-          referenceNow: effectiveNow,
-          shortfall,
-          taskOptions,
-        });
-  const explanation = el(
-    doc,
-    'p',
-    shortfall > 0 ? 'task-explanation is-risk' : 'task-explanation',
-    explanationText
-  );
-  row.appendChild(explanation);
+  if (shortfall > 0) {
+    const explanationText =
+      task.type === 'single'
+        ? formatSingleSessionMessage(task.remainingMinutes)
+        : explainTaskShortfall({
+            task,
+            state,
+            referenceNow: effectiveNow,
+            shortfall,
+            taskOptions,
+          });
+    row.appendChild(el(doc, 'p', 'task-explanation is-risk', explanationText));
+  }
 
   const actions = el(doc, 'div', 'task-actions');
 
   if (mode === 'personal' && task.remainingMinutes > 0) {
     const minusBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.LOG_15M);
     minusBtn.type = 'button';
+    minusBtn.dataset.taskAction = 'log-15';
     minusBtn.title = 'Log 15 minutes completed';
     minusBtn.setAttribute('aria-label', `Log 15 minutes completed for ${task.name}`);
     minusBtn.addEventListener('click', () => handlers.onQuickReduceTask(task.id, 15));
@@ -687,16 +721,11 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
 
     const doneBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.MARK_DONE);
     doneBtn.type = 'button';
+    doneBtn.dataset.taskAction = 'mark-done';
     doneBtn.setAttribute('aria-label', `Mark ${task.name} done`);
     doneBtn.addEventListener('click', () => handlers.onMarkTaskDone(task.id));
     actions.appendChild(doneBtn);
   }
-
-  const editBtn = el(doc, 'button', 'btn btn-quiet', ACTION_LABELS.EDIT_TASK);
-  editBtn.type = 'button';
-  editBtn.setAttribute('aria-label', `${ACTION_LABELS.EDIT_TASK} ${task.name}`);
-  editBtn.addEventListener('click', (e) => handlers.onOpenEditTask(task.id, e.currentTarget));
-  actions.appendChild(editBtn);
 
   if (task.type === 'single' && shortfall > 0) {
     const reserveBtn = el(doc, 'button', 'btn btn-secondary', ACTION_LABELS.RESERVE_SLOT);
@@ -708,7 +737,9 @@ function buildTaskRow(doc, mode, task, state, preview, validation, options, effe
     actions.appendChild(reserveBtn);
   }
 
-  row.appendChild(actions);
+  if (actions.childNodes.length > 0) {
+    row.appendChild(actions);
+  }
   return row;
 }
 

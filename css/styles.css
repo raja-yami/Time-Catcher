@@ -190,9 +190,9 @@ input:disabled {
 }
 
 .mode-tab {
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--ink);
+  color: var(--ink-muted);
   font-family: inherit;
   font-size: 0.875rem;
   font-weight: 600;
@@ -203,11 +203,14 @@ input:disabled {
 
 .mode-tab:hover:not([aria-pressed='true']) {
   background: var(--surface);
+  color: var(--ink);
 }
 
 .mode-tab[aria-pressed='true'] {
-  background: var(--pine);
-  color: var(--pine-btn-ink);
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 2px rgba(20, 25, 30, 0.08);
 }
 
 /* Buttons */
@@ -298,6 +301,19 @@ input:disabled {
 
 .btn-danger-outline:hover:not(:disabled) {
   background: var(--accent-soft);
+}
+
+.btn-cancel-slot {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+.btn-cancel-slot:hover:not(:disabled),
+.btn-cancel-slot:focus-visible:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: var(--accent);
 }
 
 /* Action Bar */
@@ -434,6 +450,7 @@ input:disabled {
 }
 
 .panel {
+  width: 100%;
   min-width: 0;
 }
 
@@ -518,6 +535,7 @@ input:disabled {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   min-width: 0;
+  scroll-margin-top: 3rem;
 }
 
 .slot-row.is-cancelled {
@@ -602,10 +620,10 @@ input:disabled {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.55rem 0.75rem;
-  min-height: clamp(44px, calc(var(--dur, 30) * 1.1px), 96px);
+  min-height: clamp(44px, calc(34px + var(--dur, 30) * 0.65px), 112px);
   background: var(--surface-muted);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   font-variant-numeric: tabular-nums;
 }
 
@@ -616,7 +634,11 @@ input:disabled {
 
 .session-line.is-free {
   background: transparent;
-  border: 1px dashed var(--border-strong);
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding-left: 0.25rem;
+  padding-right: 0.25rem;
   color: var(--ink-muted);
 }
 
@@ -777,6 +799,19 @@ input:disabled {
 .task-info {
   flex: 1 1 180px;
   min-width: 0;
+}
+
+.task-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.task-status-ok {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--pine-ink);
 }
 
 .completed-group {
@@ -1228,6 +1263,7 @@ input:disabled {
   .side-column {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 1.75rem;
     position: sticky;
     top: 1rem;
