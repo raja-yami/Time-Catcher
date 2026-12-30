@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Time Catcher Test Runner</title>
+  </head>
+  <body>
+    <h1>Time Catcher Test Runner</h1>
+    <pre id="test-output">Running tests...</pre>
+    <script type="module">
+      import { runSuitesInBrowser } from './test-harness.js';
+      import './smoke.test.js';
+      import './scheduling.test.js';
+      import './recovery.test.js';
+      import './transactions.test.js';
+      import './acceptance.test.js';
+      import './ui-rules.test.js';
+      await runSuitesInBrowser(document.getElementById('test-output'));
+    </script>
+  </body>
+</html>

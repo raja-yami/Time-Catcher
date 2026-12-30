@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Time Catcher · Study Schedule Recovery</title>
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to schedule workspace</a>
+
+    <header class="site-header">
+      <div class="header-inner">
+        <div class="brand-block">
+          <h1 class="brand-title">Time Catcher</h1>
+          <p class="brand-tagline">
+            Lost a study slot? See what slipped, why, and which safe single move restores your plan.
+          </p>
+        </div>
+
+        <div class="header-controls">
+          <nav class="mode-nav" aria-label="Workspace mode">
+            <button
+              type="button"
+              id="btn-mode-demo"
+              class="mode-tab"
+              aria-pressed="true"
+            >
+              Try an example
+            </button>
+            <button
+              type="button"
+              id="btn-mode-personal"
+              class="mode-tab"
+              aria-pressed="false"
+            >
+              My schedule
+            </button>
+          </nav>
+
+          <button
+            type="button"
+            id="btn-theme-toggle"
+            class="btn btn-quiet"
+            aria-pressed="false"
+            aria-label="Switch to dark theme"
+          >
+            Dark theme
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="action-bar" role="region" aria-label="Clock and schedule actions">
+      <div class="action-bar-inner">
+        <div class="clock-readout">
+          <span class="clock-label" id="clock-banner">Demo · Mon, Jan 11, 2027 · 08:00 WIB</span>
+          <span class="clock-meta" id="shortfall-strip">All estimated work fits.</span>
+        </div>
+
+        <div class="action-group">
+          <button type="button" id="btn-add-availability" class="btn btn-secondary">
+            Add availability
+          </button>
+          <button type="button" id="btn-add-task" class="btn btn-secondary">
+            Add task
+          </button>
+          <button type="button" id="btn-undo" class="btn btn-secondary" disabled>
+            Undo
+          </button>
+          <button type="button" id="btn-reset-demo" class="btn btn-quiet">
+            Reset demo
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="feedback-wrap">
+      <div
+        id="feedback-banner"
+        class="feedback-banner"
+        role="status"
+        aria-live="polite"
+        hidden
+      ></div>
+    </div>
+
+    <main id="main-content" class="workspace">
+      <section
+        id="schedule-panel"
+        class="panel schedule-panel"
+        aria-labelledby="schedule-heading"
+      >
+        <div class="section-head">
+          <div>
+            <h2 id="schedule-heading" class="section-title">Study slots</h2>
+            <p class="section-note">Times shown in WIB (UTC+07:00), 24-hour clock.</p>
+          </div>
+          <span id="preview-indicator" class="state-chip chip-preview" hidden>
+            If applied preview active
+          </span>
+        </div>
+
+        <div id="slots-list" class="slots-list"></div>
+      </section>
+
+      <div class="side-column">
+        <section
+          id="recovery-panel"
+          class="panel recovery-panel"
+          aria-labelledby="recovery-heading"
+        >
+          <div class="section-head">
+            <div>
+              <h2 id="recovery-heading" class="section-title">Recovery options</h2>
+              <p class="section-note">One whole automatic session moved, zero regressions.</p>
+            </div>
+          </div>
+
+          <div id="recovery-list" class="recovery-list"></div>
+        </section>
+
+        <section
+          id="tasks-panel"
+          class="panel tasks-panel"
+          aria-labelledby="tasks-heading"
+        >
+          <div class="section-head">
+            <div>
+              <h2 id="tasks-heading" class="section-title">Tasks and deadlines</h2>
+              <p class="section-note">Shortfall equals remaining minus valid scheduled minutes.</p>
+            </div>
+          </div>
+
+          <div id="tasks-list" class="tasks-list"></div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <p class="footer-note">
+          Runs locally in your browser with no backend or API key. All times use WIB (UTC+07:00).
+        </p>
+        <a class="footer-link" href="./tests/runner.html">Open browser test runner</a>
+      </div>
+    </footer>
+
+    <dialog id="availability-dialog" class="modal-dialog" aria-labelledby="availability-title">
+      <form id="availability-form" method="dialog" novalidate>
+        <div class="dialog-head">
+          <h2 id="availability-title" class="dialog-title">Add availability</h2>
+          <button
+            type="button"
+            class="btn btn-quiet dialog-close"
+            data-close-dialog="availability-dialog"
+            aria-label="Close add availability dialog"
+          >
+            Close
+          </button>
+        </div>
+
+        <p class="dialog-note">
+          Confirmed free slots immediately help fill shortfalls without shifting existing sessions.
+        </p>
+
+        <div class="field">
+          <label for="avail-label">Slot label</label>
+          <input id="avail-label" name="label" type="text" placeholder="e.g. Evening Block" />
+        </div>
+
+        <div class="field">
+          <label for="avail-date">Date (WIB)</label>
+          <input id="avail-date" name="date" type="date" required />
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="avail-start">Start time (24h)</label>
+            <input id="avail-start" name="startTime" type="time" required />
+          </div>
+          <div class="field">
+            <label for="avail-end">End time (24h)</label>
+            <input id="avail-end" name="endTime" type="time" required />
+          </div>
+        </div>
+
+        <p id="availability-error" class="form-error" role="alert" hidden></p>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="btn btn-quiet"
+            data-close-dialog="availability-dialog"
+          >
+            Cancel
+          </button>
+          <button type="submit" class="btn btn-primary">Add availability</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="task-dialog" class="modal-dialog" aria-labelledby="task-title">
+      <form id="task-form" method="dialog" novalidate>
+        <div class="dialog-head">
+          <h2 id="task-title" class="dialog-title">Add task</h2>
+          <button
+            type="button"
+            class="btn btn-quiet dialog-close"
+            data-close-dialog="task-dialog"
+            aria-label="Close task dialog"
+          >
+            Close
+          </button>
+        </div>
+
+        <input id="task-edit-id" name="editId" type="hidden" />
+
+        <div class="field">
+          <label for="task-name">Task name</label>
+          <input id="task-name" name="name" type="text" placeholder="e.g. Lab Report" required />
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="task-due-date">Deadline date (WIB)</label>
+            <input id="task-due-date" name="dueDate" type="date" required />
+          </div>
+          <div class="field">
+            <label for="task-due-time">Deadline time (24h)</label>
+            <input id="task-due-time" name="dueTime" type="time" required />
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="task-remaining">Remaining minutes</label>
+            <input
+              id="task-remaining"
+              name="remainingMinutes"
+              type="text"
+              inputmode="numeric"
+              placeholder="e.g. 60"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="task-priority">Priority</label>
+            <select id="task-priority" name="priority">
+              <option value="high">High</option>
+              <option value="medium" selected>Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="task-type">Session type</label>
+            <select id="task-type" name="type">
+              <option value="flexible" selected>Flexible</option>
+              <option value="single">Single session</option>
+            </select>
+          </div>
+          <div class="field" id="task-min-wrap">
+            <label for="task-minimum">Minimum session (min)</label>
+            <input
+              id="task-minimum"
+              name="minimumSession"
+              type="text"
+              inputmode="numeric"
+              placeholder="e.g. 15"
+            />
+          </div>
+        </div>
+
+        <p id="task-error" class="form-error" role="alert" hidden></p>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="btn btn-quiet"
+            data-close-dialog="task-dialog"
+          >
+            Cancel
+          </button>
+          <button type="submit" id="task-submit-btn" class="btn btn-primary">
+            Save task
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="reserve-dialog" class="modal-dialog" aria-labelledby="reserve-title">
+      <form id="reserve-form" method="dialog" novalidate>
+        <div class="dialog-head">
+          <h2 id="reserve-title" class="dialog-title">Reserve slot</h2>
+          <button
+            type="button"
+            class="btn btn-quiet dialog-close"
+            data-close-dialog="reserve-dialog"
+            aria-label="Close reserve slot dialog"
+          >
+            Close
+          </button>
+        </div>
+
+        <input id="reserve-task-id" name="taskId" type="hidden" />
+        <p id="reserve-guidance" class="dialog-note"></p>
+
+        <div class="field">
+          <label for="reserve-slot-select">Choose an active empty slot</label>
+          <select id="reserve-slot-select" name="slotId"></select>
+        </div>
+
+        <p id="reserve-error" class="form-error" role="alert" hidden></p>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="btn btn-quiet"
+            data-close-dialog="reserve-dialog"
+          >
+            Cancel
+          </button>
+          <button type="submit" id="reserve-submit-btn" class="btn btn-primary">
+            Reserve slot
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

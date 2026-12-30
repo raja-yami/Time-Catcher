@@ -1,0 +1,8 @@
+{
+  "name": "time-catcher",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/node-runner.test.mjs"
+  }
+}
