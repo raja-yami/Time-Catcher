@@ -308,6 +308,7 @@ input:disabled {
   font-size: 0.9rem;
   color: var(--ink-muted);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .clock-meta.is-risk {
@@ -364,6 +365,7 @@ input:disabled {
   font-weight: 600;
   font-size: 0.95rem;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .feedback-banner.tone-risk {
@@ -393,6 +395,7 @@ input:disabled {
   grid-template-columns: 1fr;
   gap: 1.5rem;
   align-items: start;
+  overflow-wrap: anywhere;
 }
 
 .side-column {
