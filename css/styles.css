@@ -318,6 +318,30 @@ input:disabled {
   color: var(--pine-ink);
 }
 
+.personal-schedule-note {
+  margin: 0.25rem 0 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
+
+.recovery-link {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 44px;
+  color: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+#shortfall-summary .recovery-link {
+  color: var(--accent-ink);
+}
+
+#recovery-heading {
+  scroll-margin-block-start: 0.75rem;
+}
+
 .action-group {
   display: flex;
   flex-wrap: wrap;

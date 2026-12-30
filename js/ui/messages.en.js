@@ -10,6 +10,7 @@ export const MESSAGES = Object.freeze({
   SLOT_ENDED: 'This slot has already ended.',
   NO_TASKS: 'Add a task to get started.',
   ALL_FIT: 'All estimated work fits.',
+  PERSONAL_SCHEDULE_LIFETIME: 'Switching modes keeps your schedule. Reloading or closing this page clears it.',
   INVALID_TIME_RANGE: 'End time must be later than start time.',
 });
 

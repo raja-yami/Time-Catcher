@@ -18,7 +18,7 @@ import {
   undoLastApply,
 } from './engine/transactions.js';
 import { bindDialogs } from './ui/forms.js';
-import { buildCancelFeedback, renderScheduleView } from './ui/schedule.js';
+import { buildCancelFeedback, focusRestoreSlot, renderScheduleFeedback, renderScheduleView } from './ui/schedule.js';
 
 export function createTimeCatcherApp(rootDocument = document, options = {}) {
   const clock = typeof options.clock === 'function' ? options.clock : () => new Date();
@@ -75,14 +75,16 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
     onOpenReserve(taskId, opener) {
       dialogs.openReserve(taskId, opener);
     },
-    onCancelSlot(slotId) {
+    onCancelSlot(slotId, fromKeyboard) {
       const res = cancelSlot(store, slotId, getNow());
-      if (res.ok) {
-        feedback = buildCancelFeedback(res.state, slotId);
-      } else {
+      if (!res.ok) {
         feedback = { text: res.message, tone: 'risk' };
+        renderScheduleFeedback(rootDocument, feedback);
+        return;
       }
+      feedback = buildCancelFeedback(res.state, slotId);
       render();
+      if (fromKeyboard) focusRestoreSlot(rootDocument, slotId);
     },
     onRestoreSlot(slotId) {
       const res = restoreSlot(store, slotId, getNow());
@@ -157,6 +159,14 @@ export function createTimeCatcherApp(rootDocument = document, options = {}) {
   };
 
   dialogs = bindDialogs(rootDocument, getSnapshot, handlers);
+
+  rootDocument.getElementById('recovery-link').addEventListener('click', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    const heading = rootDocument.getElementById('recovery-heading');
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'start' });
+  });
 
   rootDocument.getElementById('btn-mode-demo').addEventListener('click', () => {
     switchMode(store, 'demo');

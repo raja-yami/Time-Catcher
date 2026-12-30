@@ -55,7 +55,13 @@
       <div class="action-bar-inner">
         <div class="clock-readout">
           <span class="clock-label" id="clock-banner">Demo · Mon, Jan 11, 2027 · 08:00 WIB</span>
-          <span class="clock-meta" id="shortfall-strip">All estimated work fits.</span>
+          <div id="shortfall-summary">
+            <span class="clock-meta" id="shortfall-strip">All estimated work fits.</span>
+            <a id="recovery-link" class="recovery-link" href="#recovery-heading" hidden>
+              View recovery options
+            </a>
+          </div>
+          <p class="personal-schedule-note" data-personal-schedule-note hidden></p>
         </div>
 
         <div class="action-group">
@@ -79,10 +85,10 @@
       <div
         id="feedback-banner"
         class="feedback-banner"
-        role="status"
-        aria-live="polite"
         hidden
-      ></div>
+      >
+        <span id="feedback-message" role="status" aria-live="polite"></span>
+      </div>
     </div>
 
     <main id="main-content" class="workspace">
@@ -112,7 +118,7 @@
         >
           <div class="section-head">
             <div>
-              <h2 id="recovery-heading" class="section-title">Recovery options</h2>
+              <h2 id="recovery-heading" class="section-title" tabindex="-1">Recovery options</h2>
               <p class="section-note">One whole automatic session moved, zero regressions.</p>
             </div>
           </div>
@@ -164,6 +170,8 @@
           Confirmed free slots immediately help fill shortfalls without shifting existing sessions.
         </p>
 
+        <p id="availability-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
+
         <div class="field">
           <label for="avail-label">Slot label</label>
           <input id="avail-label" name="label" type="text" placeholder="e.g. Evening Block" />
@@ -214,6 +222,7 @@
           </button>
         </div>
 
+        <p id="task-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
         <input id="task-edit-id" name="editId" type="hidden" />
 
         <div class="field">
@@ -305,6 +314,7 @@
           </button>
         </div>
 
+        <p id="reserve-personal-note" class="dialog-note" data-personal-schedule-note hidden></p>
         <input id="reserve-task-id" name="taskId" type="hidden" />
         <p id="reserve-guidance" class="dialog-note"></p>
 

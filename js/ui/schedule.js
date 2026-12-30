@@ -104,6 +104,25 @@ function renderSessionLine(doc, state, session, options = {}) {
   return line;
 }
 
+export function renderScheduleFeedback(doc, feedback) {
+  const banner = doc.getElementById('feedback-banner');
+  const message = doc.getElementById('feedback-message');
+  banner.hidden = !feedback?.text;
+  banner.className = feedback?.tone ? `feedback-banner tone-${feedback.tone}` : 'feedback-banner';
+  message.setAttribute('role', feedback?.tone === 'risk' ? 'alert' : 'status');
+  message.textContent = feedback?.text ?? '';
+
+  const link = doc.getElementById('recovery-link');
+  link.hidden = !doc.getElementById('shortfall-strip').classList.contains('is-risk');
+  const destination = feedback?.showsShortfall ? banner : doc.getElementById('shortfall-summary');
+  if (link.parentElement !== destination) destination.appendChild(link);
+}
+
+export function focusRestoreSlot(doc, slotId) {
+  const row = doc.querySelector(`#slots-list [data-slot-id="${CSS.escape(slotId)}"].is-cancelled`);
+  row?.querySelector('button').focus();
+}
+
 export function renderScheduleView(doc, context, handlers) {
   const {
     mode,
@@ -165,17 +184,18 @@ export function renderScheduleView(doc, context, handlers) {
   const btnReset = doc.getElementById('btn-reset-demo');
   btnReset.hidden = mode !== 'demo';
 
-  const feedbackEl = doc.getElementById('feedback-banner');
-  if (feedback && feedback.text) {
-    feedbackEl.hidden = false;
-    feedbackEl.textContent = feedback.text;
-    const toneClass = feedback.tone ? ` tone-${feedback.tone}` : '';
-    feedbackEl.className = `feedback-banner${toneClass}`;
-    feedbackEl.setAttribute('role', feedback.tone === 'risk' ? 'alert' : 'status');
-  } else {
-    feedbackEl.hidden = true;
-    feedbackEl.textContent = '';
+  for (const note of doc.querySelectorAll('[data-personal-schedule-note]')) {
+    note.hidden = mode !== 'personal';
+    const dialog = note.closest('dialog');
+    if (note.hidden) {
+      dialog?.removeAttribute('aria-describedby');
+    } else {
+      note.textContent = MESSAGES.PERSONAL_SCHEDULE_LIFETIME;
+      dialog?.setAttribute('aria-describedby', note.id);
+    }
   }
+
+  renderScheduleFeedback(doc, feedback);
 
   const previewIndicator = doc.getElementById('preview-indicator');
   previewIndicator.hidden = !preview;
@@ -260,8 +280,12 @@ function renderSlots(doc, state, preview, effectiveNow, handlers) {
       'aria-label',
       `${slot.status === 'active' ? ACTION_LABELS.CANCEL_SLOT : ACTION_LABELS.RESTORE_SLOT} ${slot.label}`
     );
+    actionBtn.addEventListener('keydown', (event) => {
+      // Enter can keep dispatching after the focused button becomes Restore.
+      if (event.key === 'Enter' && event.repeat) event.preventDefault();
+    });
     if (slot.status === 'active') {
-      actionBtn.addEventListener('click', () => handlers.onCancelSlot(slot.id));
+      actionBtn.addEventListener('click', (event) => handlers.onCancelSlot(slot.id, event.detail === 0));
     } else {
       actionBtn.addEventListener('click', () => handlers.onRestoreSlot(slot.id));
     }
@@ -577,5 +601,6 @@ export function buildCancelFeedback(state, cancelledSlotId) {
       shortfallMinutes: affected.shortfallMinutes,
     }),
     tone: affected.shortfallMinutes > 0 ? 'risk' : 'ok',
+    showsShortfall: affected.shortfallMinutes > 0,
   };
 }
